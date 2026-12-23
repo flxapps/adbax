@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { adbRaw, emulatorBinary, listDevices, pinSerial, pinnedSerial, runEmulatorSync } from '../adb.js';
 import { cachePath, delay, fail } from '../util.js';
@@ -25,15 +25,80 @@ export async function avds(ctx) {
   ctx.out(runEmulatorSync(['-list-avds']).trim());
 }
 
-/** Boots an AVD, waits for sys.boot_completed, unlocks it and pins it. */
+/** The serial of an emulator that already runs [avd], or null. */
+async function runningAs(avd) {
+  for (const d of await listDevices()) {
+    if (!d.serial.startsWith('emulator-') || d.state !== 'device') continue;
+    const name = (await adbRaw(['-s', d.serial, 'emu', 'avd', 'name'], { soft: true, timeout: 10_000 }))
+      .split(/\r?\n/)[0].trim();
+    if (name === avd) return d.serial;
+  }
+  return null;
+}
+
+/**
+ * A Mac short of memory starves the guest until system_server dies or System UI
+ * stops responding, which looks like the emulator crashing. Says so before a
+ * boot, with what usually holds the memory.
+ */
+function warnHostMemory() {
+  if (process.platform !== 'darwin') return;
+  const free = Number((/(\d+)%/.exec(spawnSync('memory_pressure', ['-Q'], { encoding: 'utf8' }).stdout || '') || [])[1]);
+  const swap = /total = ([\d.]+)M\s+used = ([\d.]+)M/.exec(
+    spawnSync('sysctl', ['-n', 'vm.swapusage'], { encoding: 'utf8' }).stdout || '');
+  // macOS sizes its swap files to what it uses, so only the free share says
+  // whether memory is short; swap goes into the message for scale.
+  if (!(free < 20)) return;
+  process.stderr.write(
+    `adbax: the Mac is short of memory (${free}% free` +
+    `${swap ? `, swap ${Math.round(swap[2])} of ${Math.round(swap[1])} MB` : ''}), so the emulator may ANR or ` +
+    'lose system_server. Idle Gradle daemons are the usual cause (`./gradlew --status`, then `--stop`), ' +
+    'then a second emulator or Android Studio.\n');
+}
+
+/** Waits until the guest's 1-minute load drops below its core count, 90 s at most. */
+async function settle(serial) {
+  const cores = Number((await adbRaw(['-s', serial, 'shell', 'nproc'], { soft: true })).trim()) || 4;
+  for (let i = 0; i < 30; i++) {
+    const load = Number((await adbRaw(['-s', serial, 'shell', 'cat', '/proc/loadavg'], { soft: true })).split(' ')[0]);
+    if (Number.isFinite(load) && load < cores) return;
+    await delay(3000);
+  }
+}
+
+/**
+ * What an unattended run needs: no ANR or crash dialog over the screen (the
+ * system kills the app instead and logs it, see `adbax crash` and `log`), the
+ * screen kept on, and the keyguard dismissed.
+ */
+async function prepare(serial) {
+  await adbRaw(['-s', serial, 'shell',
+    'settings put global hide_error_dialogs 1; svc power stayon true; input keyevent 82'], { soft: true });
+}
+
+/**
+ * Boots an AVD, waits for sys.boot_completed and for the load to settle,
+ * prepares it for unattended use and pins it. One that already runs is reused.
+ */
 export async function boot(ctx) {
   const { flags } = ctx;
-  const avd = ctx.pos[0] || fail('usage: adbax boot <avd> [--cold] [--wipe] [--no-window]   (see `adbax avds`)');
+  const avd = ctx.pos[0] || fail('usage: adbax boot <avd> [--cold] [--wipe] [--no-window] [--gpu mode] ' +
+    '[--memory MB] [--cores N]   (see `adbax avds`)');
+  const already = await runningAs(avd);
+  if (already) {
+    await prepare(already);
+    pinSerial(already);
+    return ctx.out(`${avd} already runs as ${already} (pinned)`);
+  }
+  warnHostMemory();
   const before = new Set((await listDevices()).map((d) => d.serial));
-  const args = ['-avd', avd];
+  // The host's GPU keeps drawing off the CPU, which a starved guest needs most.
+  const args = ['-avd', avd, '-no-boot-anim', '-no-audio', '-gpu', String(flags.gpu || 'host')];
+  if (flags.memory) args.push('-memory', String(flags.memory));
+  if (flags.cores) args.push('-cores', String(flags.cores));
   if (flags.cold) args.push('-no-snapshot-load');
   if (flags.wipe) args.push('-wipe-data');
-  if (flags['no-window']) args.push('-no-window', '-no-audio');
+  if (flags['no-window']) args.push('-no-window');
   const logFile = cachePath(`emulator-${avd}.log`);
   const log = fs.openSync(logFile, 'w');
   // The launcher execs into the emulator itself, so an exit here is the
@@ -52,7 +117,8 @@ export async function boot(ctx) {
     if (!serial) continue;
     const booted = (await adbRaw(['-s', serial, 'shell', 'getprop', 'sys.boot_completed'], { soft: true })).trim();
     if (booted === '1') {
-      await adbRaw(['-s', serial, 'shell', 'input', 'keyevent', '82'], { soft: true });
+      await settle(serial);
+      await prepare(serial);
       pinSerial(serial);
       process.stderr.write('\n');
       return ctx.out(`booted ${serial} (pinned)`);

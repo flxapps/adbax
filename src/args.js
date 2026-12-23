@@ -2,7 +2,7 @@
 
 /** Flags that take a value: `--timeout 15` and `--timeout=15` both work. */
 const NEEDS_VALUE = new Set(['serial', 'settle', 'nth', 'timeout', 'max', 'dir', 'dur', 'in', 'into',
-  'scale', 'width', 'lines', 'grep', 'level', 'idle', 'quality']);
+  'scale', 'width', 'lines', 'grep', 'level', 'idle', 'quality', 'gpu', 'memory', 'cores']);
 /** Flags that take a value only when one follows that is not another flag. */
 const OPTIONAL_VALUE = new Set(['grid']);
 

@@ -20,7 +20,7 @@ delete COMMANDS.hideKeyboard;
 
 export const HELP = `adbax - drive an Android device or emulator by its accessibility tree
 
-  DEVICE    devices | use <serial|-> | avds | boot <avd> [--cold --wipe --no-window] | kill [--all]
+  DEVICE    devices | use <serial|-> | avds | boot <avd> [--cold --wipe --no-window --gpu host --memory MB --cores N] | kill [--all]
   SEE       ui [--all --full --json --raw --windows] | find <text> | inspect <text> | current
             screenshot [path] [--small --width N --grid [step]]  (a .jpg path saves JPEG)
   TOUCH     tap <text|n|x,y> | longpress <sel> [--dur ms] | type <text> [--into <sel>] [--clear --set --enter]

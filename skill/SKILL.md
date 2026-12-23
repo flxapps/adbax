@@ -105,7 +105,7 @@ It also exits on its own after ten minutes without a request.
 
 ```bash
 adbax avds                       # list AVDs
-adbax boot Pixel_7_Pro           # boots, waits for sys.boot_completed, pins it
+adbax boot Pixel_7_Pro           # boots on the host GPU, waits for boot and a calm load, pins it; reuses one already running
 adbax devices                    # * marks the pinned one
 adbax use emulator-5554          # pin when several are attached (or -s per call)
 
@@ -117,6 +117,31 @@ adbax clear com.example.app      # wipe data, back to first run
 adbax deeplink "myapp://order/42"
 adbax perm grant com.example.app POST_NOTIFICATIONS
 ```
+
+## Unattended runs
+
+An emulator that "keeps crashing" is nearly always a starved one: System UI or
+Play services miss their deadline (`ANR in com.android.systemui`), or
+system_server dies, because the host is out of memory or draws on the CPU.
+
+- Build first, then boot. A Gradle build next to a booting guest is the
+  classic starvation. `adbax boot` warns when the Mac has under 20% memory
+  free; idle Gradle daemons are the usual cause (`./gradlew --status`, then
+  `--stop`), then a second emulator or Android Studio.
+- `adbax boot` reuses an emulator that already runs the AVD. Never start a
+  second one.
+- It boots with `-gpu host`, waits for the guest's load to fall below its core
+  count, and sets `hide_error_dialogs`: an ANR or crash kills the app instead of
+  leaving a dialog over the screen. So after each flow check `adbax crash`, and
+  look for `ANR in` with `adbax log --grep "ANR in"`.
+- An ANR in a system package: wait 15 s and try once more, then `adbax kill` and
+  `adbax boot <avd> --cold`. An ANR in the app under test is a bug to report,
+  not one to retry away.
+- A black screen after boot comes from a snapshot: `--cold`. If the emulator
+  process itself dies on graphics, `--gpu swiftshader_indirect`.
+- Prefer a Google APIs image over a Google Play one where the app needs no Play
+  Store: Play keeps updating itself in the background.
+- `adbax kill` when done, so the next run starts clean.
 
 ## Debugging
 
