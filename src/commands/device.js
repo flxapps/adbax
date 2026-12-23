@@ -56,13 +56,31 @@ function warnHostMemory() {
     'then a second emulator or Android Studio.\n');
 }
 
-/** Waits until the guest's 1-minute load drops below its core count, 90 s at most. */
+/** The guest's CPU counters: idle (idle and iowait) and total jiffies. */
+async function cpuTimes(serial) {
+  const line = (await adbRaw(['-s', serial, 'shell', 'head', '-1', '/proc/stat'], { soft: true })).trim();
+  const n = line.split(/\s+/).slice(1).map(Number);
+  if (n.length < 5 || n.some((x) => !Number.isFinite(x))) return null;
+  return { idle: n[3] + n[4], total: n.reduce((a, b) => a + b, 0) };
+}
+
+/**
+ * Waits until the guest's CPU is at least half idle in two 3 s windows running,
+ * 120 s at most. Right after sys.boot_completed the system still compiles and
+ * starts its services; a tap then is what ends in "isn't responding". The load
+ * average cannot tell, since it starts at 0 with the boot and lags a minute.
+ */
 async function settle(serial) {
-  const cores = Number((await adbRaw(['-s', serial, 'shell', 'nproc'], { soft: true })).trim()) || 4;
-  for (let i = 0; i < 30; i++) {
-    const load = Number((await adbRaw(['-s', serial, 'shell', 'cat', '/proc/loadavg'], { soft: true })).split(' ')[0]);
-    if (Number.isFinite(load) && load < cores) return;
+  let calm = 0;
+  let last = await cpuTimes(serial);
+  for (let i = 0; i < 40 && last; i++) {
     await delay(3000);
+    const now = await cpuTimes(serial);
+    if (!now) return;
+    const total = now.total - last.total;
+    calm = total > 0 && (now.idle - last.idle) / total >= 0.5 ? calm + 1 : 0;
+    if (calm >= 2) return;
+    last = now;
   }
 }
 
