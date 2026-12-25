@@ -38,7 +38,7 @@ the process is new.
 
 ## The server
 
-`server/src/es/flx/adbax` is about 870 lines of Java, compiled against
+`server/src/es/flx/adbax` is about 1,000 lines of Java, compiled against
 `android.jar` and dexed with d8. adbax pushes the jar to
 `/data/local/tmp/adbax-server.jar` and starts it:
 
@@ -66,6 +66,7 @@ read every window, and it needs no APK and no permission prompt.
   characters the map does not have.
 - `Grid` draws the screenshot grid. Its labels are stroked seven-segment digits:
   an `app_process` has no font setup, and drawing text on Android 8 aborts it.
+- `Screen` decides when the screen has arrived, see below.
 - `Server` listens on the abstract unix socket `@adbax`.
 
 ### Protocol
@@ -75,17 +76,23 @@ answers with one line of JSON, then the payload (XML or image bytes) until it
 closes the socket.
 
 ```
-> {"cmd":"dump","settle":150,"idle":300,"timeout":3000}
-< {"ok":true,"busy":false,"activity":"com.android.settings/.SubSettings","width":1080,
-   "height":2400,"rotation":0,"waitMs":212,"dumpMs":18,"token":"7fa7…","serial":"emulator-5554"}
-< <?xml version='1.0' …><hierarchy …>…</hierarchy>
+> {"cmd":"dump","timeout":3000}
+< {"ok":true,"busy":false,"activity":"com.android.settings/.SubSettings","seq":212,"width":1080,
+   "height":2400,"rotation":0,"tookMs":118,"token":"7fa7...","serial":"emulator-5554"}
+< <?xml version='1.0' ...><hierarchy ...>...</hierarchy>
 ```
+
+An action (`tap`, `swipe`, `key`, `text`, `settext`) is answered with a line
+`accepted` just before it is carried out, and with the JSON line after it. If the
+connection breaks before `accepted`, the host sends the action again. If it
+breaks after, the action may have happened, and the host reports that instead of
+tapping twice.
 
 | cmd | |
 | --- | --- |
 | `ping` | sdk, pid, uptime |
-| `dump` | `settle`, `idle`, `timeout`, `windows` |
-| `screenshot` | `width`, `format` (`png`/`jpeg`), `quality`, `grid` |
+| `dump` | `timeout`, `settle`, `windows`: the settled screen. With `after` (a `seq`) and `wait`: the next change, unsettled |
+| `screenshot` | `width`, `format` (`png`/`jpeg`/`webp`), `quality`, `grid`, `full`: a full-size PNG after the image, which is `bytes` long |
 | `tap` | `x`, `y` |
 | `swipe` | `x1`, `y1`, `x2`, `y2`, `ms` |
 | `key` | `code` or `name`, `long` |
@@ -93,30 +100,42 @@ closes the socket.
 | `settext` | `text`, `append`: always `ACTION_SET_TEXT` |
 | `focus` | the node with input focus: editable, text, password |
 | `activity` | the top activity |
-| `quit` | disconnect and exit |
+| `quit` | exit |
 
-Requests are served one at a time. A client that connects and sends nothing is
+Requests are served one at a time, except `ping`: a server waiting for a slow app
+must not look dead. A client that connects and sends nothing is
 dropped after 10 s.
 
-### Reading after an action
+### When a screen has settled
 
-A plain `dump` waits up to 2 s for 300 ms without accessibility events. On a
-settled screen the last event is long past and that returns at once. That is
-the part a fresh connection cannot do.
+Quiet accessibility events do not say it. An activity that is starting sends
+none for hundreds of milliseconds, its window exists before it has content, and
+an app can move things without an event. A read that only waits for quiet returns
+the previous screen or an empty one, and does so most often on a loaded machine.
+So `Screen` reports a screen only when
 
-After an action the host sends `settle: 150`. The server sleeps that long so
-the app has started reacting, waits for the events to stop, and then compares
-the top activity's package with the package of the active window. When they
-differ, an activity switch has not reached the accessibility tree yet, and it
-keeps waiting until they agree or `timeout` runs out. It only checks that after
-an action: with the notification shade or a system dialog open the two disagree
-for as long as it stays open, and a plain read should not wait that out.
+- an action had a reaction, or 300 ms to show one,
+- there was no event for 150 ms, or the tree stayed the same for 300 ms under an
+  animation that keeps sending them,
+- the window manager is done with its transitions (`syncInputTransactions`,
+  Android 12 and later),
+- the focused window belongs to the activity on top, and is a new one when the
+  activity is (system UI is exempt: the shade and system dialogs have focus
+  without being an activity),
+- the window has a label or something to act on,
+- and two reads in a row are the same.
 
-One gap remains: a new activity of the same package can go quiet before its
-content is attached, which reads as an empty screen. If a read after an action
-has no rows, the host reads again every 250 ms until something shows or two
-reads come back identical. A game's canvas has no rows either, and two
-identical reads end the loop for it after a quarter of a second.
+This applies to every read, so an action needs no pause after it. On a screen at
+rest it costs one more read. What never comes true, a game's empty canvas or
+another app's overlay, is waited for once and then remembered for that window.
+At the timeout (2 s, 3 s after `--ui`) the screen is reported as it is, with
+`busy` and the reason in `why`.
+
+`wait` and a tap on a label that is not there yet do not poll. They ask for the
+next change after the last read's `seq`, which the server answers at the next
+event, or after half a second for changes without one. The host does the
+matching, so there is one matcher. A hit in such a read only counts once the
+settled screen has it too.
 
 ### The node cache
 
@@ -126,14 +145,16 @@ sending the right events, and they do not: a Compose text field kept reporting
 the text of three edits ago. So the server clears the cache before every dump
 and before every look at the focused field. `UiAutomation.clearCache()` exists
 from Android 14; before that it is `AccessibilityInteractionClient.clearCache(id)`,
-which is what `setServiceInfo()` calls first. On a settled screen a full read
-still takes 10-15 ms.
+which is what `setServiceInfo()` calls first. One tree of 60 nodes takes about
+20 ms. Fetching the nodes in bulk (`getChild` with a prefetch strategy, API 33)
+is no faster and throws inside the framework on Android 15.
 
 ### Lifecycle and versioning
 
 - **Start.** On the first command that needs it. The host pushes the jar when
   the MD5 on the device differs, kills any older server (only one UiAutomation
-  client may exist), starts the new one and polls `ping` until it answers.
+  client may exist), starts the new one and polls `ping` until it answers. A lock
+  file in the cache keeps two host processes from starting it at the same time.
 - **Version.** The jar's MD5 is passed as `--token` and echoed in every reply. A
   server answering with another token is an older build, so the host sends it
   `quit` and starts the current one.
@@ -143,11 +164,21 @@ still takes 10-15 ms.
   given to another device is noticed rather than used.
 - **Exit.** After `--idle` seconds without a request (600 by default), on
   `quit`, or when killed. The UiAutomation registration dies with the process.
-- **Failure.** A server that cannot start on a device (below API 24, or a stack
-  trace in its log) is recorded in `~/.cache/adbax/server-<serial>.json` against
-  the jar's MD5, and adbax stays on the shell backend for that device until the
-  jar changes or `adbax server start` asks again. If another UiAutomation client
-  holds the connection, adbax says so and does not record anything.
+  The server never calls `UiAutomation.disconnect()`: that puts the rotation back
+  to what it was when the server connected.
+- **Failure.** A server that does not start is recorded in
+  `~/.cache/adbax/server-<serial>.json` for a minute (a day below API 24). Until
+  then adbax uses the shell backend and says so on every call. A server that dies
+  is started again by the request that notices; if that fails, the same call goes
+  on through the shell. If another UiAutomation client holds the connection, adbax
+  waits a few seconds for it, enough for a `uiautomator dump`.
+
+### What the app under test notices
+
+The same as during a `uiautomator dump`, only for longer:
+`AccessibilityManager.isEnabled()` is true. Touch exploration stays off, the list
+of enabled services and `Settings.Secure.enabled_accessibility_services` stay as
+they are, and so do the recommended timeouts. Running services keep running.
 
 ### Interactive windows
 
@@ -162,5 +193,5 @@ therefore turns the flag on only for the duration of a `--windows` dump.
 `server/build.sh` compiles with `javac -source 8 -target 8` against the newest
 `android.jar` in the SDK and dexes with d8 at `--min-api 24`. The android.jar
 stubs have no `LambdaMetafactory`, so the server uses anonymous classes instead
-of lambdas. The jar is about 13 KB and checked in, so neither a clone nor the
+of lambdas. The jar is about 17 KB and checked in, so neither a clone nor the
 npm package needs an Android SDK.

@@ -4,11 +4,12 @@ import { parseTree, render, rowRecord } from '../tree.js';
 /** What resolve() needs from a device. */
 export const selectorSource = (dev) => ({
   nodes: () => dev.tree(),
+  until: (test, ms) => dev.until(test, ms),
   lastRows: () => dev.lastRows(),
   where: () => dev.where(),
 });
 
-export const selectorOptions = (flags) => ({ nth: flags.nth, first: !!flags.first, regex: !!flags.re });
+export const selectorOptions = (flags) => ({ nth: flags.nth, first: !!flags.first, regex: !!flags.re, waitMs: flags.timeout ? +flags.timeout * 1000 : undefined });
 
 /** Prints the screen. The server names the top activity with the dump; the shell asks dumpsys. */
 export async function showUi(ctx, { afterAction = false } = {}) {

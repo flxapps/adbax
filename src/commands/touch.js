@@ -193,18 +193,13 @@ export async function wait(ctx) {
   const { flags } = ctx;
   const q = ctx.pos.join(' ') || fail('usage: adbax wait <text> [--timeout 15] [--gone]');
   const dev = await ctx.device();
-  const deadline = Date.now() + +(flags.timeout || 15) * 1000;
-  const interval = await dev.pollInterval();
-  while (Date.now() < deadline) {
-    const nodes = await dev.tree();
-    const hits = match(nodes, q, { regex: !!flags.re });
-    if (flags.gone ? !hits.length : hits.length) {
-      dev.saveRows(nodes);
-      if (hits.length) ctx.out(`ready: ${describe(hits[0])} @${hits[0].cx},${hits[0].cy}`);
-      else ctx.out(`gone: ${JSON.stringify(q)}`);
-      return maybeUi(ctx);
-    }
-    await delay(interval);
+  const hits = (nodes) => match(nodes, q, { regex: !!flags.re });
+  const nodes = await dev.until((n) => !!flags.gone === !hits(n).length, +(flags.timeout || 15) * 1000);
+  if (nodes) {
+    dev.saveRows(nodes);
+    const hit = hits(nodes)[0];
+    ctx.out(hit ? `ready: ${describe(hit)} @${hit.cx},${hit.cy}` : `gone: ${JSON.stringify(q)}`);
+    return maybeUi(ctx);
   }
   fail(`timed out waiting for ${JSON.stringify(q)}${flags.gone ? ' to disappear' : ''} on ${await dev.where()}`, 2);
 }

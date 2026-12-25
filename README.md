@@ -45,6 +45,7 @@ adbax tap "Sign in" --ui                # act, then print the screen it led to
 adbax type you@example.com --into Email --enter
 adbax scroll-to "Delete account" --tap
 adbax wait "Welcome" --timeout 20
+adbax batch 'tap Menu => Settings' 'tap Settings => "Dark theme"'   # stops where it fails
 adbax launch com.example.app            # returns once the activity is drawn
 adbax screenshot --small                # 540 px wide JPEG
 ```
@@ -82,7 +83,7 @@ there's hardly anything on it. Each run boots a fresh VM, and since a brand-new
 connection has no idea when the screen last changed, it then sits through a
 whole second of waiting for things to go idle.
 
-adbax gets around that. The first time you use it, it copies a 13 KB jar to
+adbax gets around that. The first time you use it, it copies a 17 KB jar to
 `/data/local/tmp` and launches it through `app_process` as the shell user:
 there's no APK, and nothing asks for permission. That server holds one
 accessibility connection for as long as it runs, so it always knows when the
@@ -90,8 +91,8 @@ screen last moved. Measured end to end on an arm64 Android 13 emulator,
 `adbax ui` goes from 2.2 s down to 0.21-0.27 s, and most of what's left is Node
 starting up. Only the very first call is slower, about a second, because it
 starts the server. Taps, keys and swipes travel over that connection too, and
-after each one adbax waits until the accessibility events die down rather than
-sleeping for some fixed delay.
+adbax never sleeps for some fixed delay after one: every read waits until the
+screen has settled, new window, content and all.
 
 The server wants Android 7.0 (API 24) or later, and I've tried it on 8.1, 13
 and 17. Older devices, or `--no-server`, get the same commands on top of

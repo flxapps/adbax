@@ -16,7 +16,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.TimeoutException;
 
 /**
  * One request per connection on an abstract unix socket, which the host reaches
@@ -27,8 +26,13 @@ import java.util.concurrent.TimeoutException;
  *           (XML or image bytes) until the socket closes. The host checks both
  *           echoes: token for the build, serial for the device behind a port.
  *
- * Requests run one at a time on this thread; UiAutomation is not meant to be
- * driven concurrently and nothing here takes long enough to need it.
+ * An action first answers "accepted" on a line of its own, right before it is
+ * carried out. A host that loses the connection then knows whether it may send
+ * the action again.
+ *
+ * Requests run one at a time, UiAutomation is not meant to be driven
+ * concurrently. Only a ping is answered at any time, so that a server waiting
+ * for a slow app does not look like a dead one.
  */
 final class Server {
     /** android.os.Process.SHELL_UID, which is only public from API 29. */
@@ -41,6 +45,8 @@ final class Server {
     private final long startedAt = SystemClock.uptimeMillis();
     private volatile long lastRequest = SystemClock.uptimeMillis();
     private Automation automation;
+    private Screen screen;
+    private final Object turn = new Object();
 
     Server(String socketName, String token, String serial, long idleMs) {
         this.socketName = socketName;
@@ -54,6 +60,7 @@ final class Server {
         // it can take the UiAutomation connection from the first.
         LocalServerSocket listener = new LocalServerSocket(socketName);
         automation = Automation.connect();
+        screen = new Screen(automation);
         System.err.println("adbax-server: listening on @" + socketName + ", sdk " + Build.VERSION.SDK_INT
                 + ", pid " + Process.myPid());
         startIdleWatch();
@@ -63,23 +70,28 @@ final class Server {
                 try { client.close(); } catch (IOException ignored) { }
                 continue;
             }
-            lastRequest = SystemClock.uptimeMillis();
-            // A client that connects and never sends its line must not block the rest.
-            client.setSoTimeout(10_000);
-            boolean quit = false;
-            try {
-                quit = handle(client);
-            } catch (Exception e) {
-                System.err.println("adbax-server: request failed: " + e);
-            } finally {
-                try { client.close(); } catch (IOException ignored) { }
-            }
-            lastRequest = SystemClock.uptimeMillis();
-            if (quit) {
-                automation.disconnect();
-                return;
-            }
+            serve(client);
         }
+    }
+
+    private void serve(final LocalSocket client) {
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                boolean quit = false;
+                try {
+                    // A client that connects and never sends its line must not stay.
+                    client.setSoTimeout(10_000);
+                    quit = handle(client);
+                } catch (Throwable e) {
+                    System.err.println("adbax-server: request failed: " + e);
+                } finally {
+                    try { client.close(); } catch (IOException ignored) { }
+                }
+                if (quit) System.exit(0);
+            }
+        }, "adbax-request");
+        t.setDaemon(true);
+        t.start();
     }
 
     /**
@@ -109,7 +121,6 @@ final class Server {
                     SystemClock.sleep(5_000);
                     if (SystemClock.uptimeMillis() - lastRequest > idleMs) {
                         System.err.println("adbax-server: idle for " + idleMs / 1000 + "s, exiting");
-                        automation.disconnect();
                         System.exit(0);
                     }
                 }
@@ -128,28 +139,61 @@ final class Server {
             return false;
         }
         OutputStream out = client.getOutputStream();
+        if ("ping".equals(req.optString("cmd"))) {
+            reply(out, ping(), null);
+            return false;
+        }
+        synchronized (turn) {
+            lastRequest = SystemClock.uptimeMillis();
+            try {
+                return carryOut(req, out);
+            } finally {
+                lastRequest = SystemClock.uptimeMillis();
+            }
+        }
+    }
+
+    private JSONObject ping() {
+        JSONObject head = new JSONObject();
+        try {
+            head.put("ok", true);
+            head.put("sdk", Build.VERSION.SDK_INT);
+            head.put("pid", Process.myPid());
+            head.put("uptimeMs", SystemClock.uptimeMillis() - startedAt);
+            // The size as currently rotated; `wm size` only knows the physical one.
+            int[] display = Automation.display();
+            if (display != null) {
+                head.put("width", display[0]);
+                head.put("height", display[1]);
+                head.put("rotation", display[2]);
+            }
+        } catch (JSONException ignored) { }
+        return head;
+    }
+
+    private static boolean acts(String cmd) {
+        switch (cmd) {
+            case "tap": case "swipe": case "key": case "text": case "settext": return true;
+            default: return false;
+        }
+    }
+
+    private boolean carryOut(JSONObject req, OutputStream out) throws IOException {
         JSONObject head = new JSONObject();
         byte[] body = null;
         String cmd = req.optString("cmd");
+        boolean acts = acts(cmd);
+        if (acts) {
+            out.write("accepted\n".getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            screen.inputStarts();
+        }
         try {
             head.put("ok", true);
             switch (cmd) {
                 case "activity":
                     head.put("activity", Automation.topActivity());
                     break;
-                case "ping": {
-                    head.put("sdk", Build.VERSION.SDK_INT);
-                    head.put("pid", Process.myPid());
-                    head.put("uptimeMs", SystemClock.uptimeMillis() - startedAt);
-                    // The size as currently rotated; `wm size` only knows the physical one.
-                    int[] display = Automation.display();
-                    if (display != null) {
-                        head.put("width", display[0]);
-                        head.put("height", display[1]);
-                        head.put("rotation", display[2]);
-                    }
-                    break;
-                }
                 case "dump":
                     body = dump(req, head);
                     break;
@@ -209,84 +253,38 @@ final class Server {
                     head = error("unknown command: " + cmd);
             }
         } catch (Exception e) {
-            head = error(cmd + ": " + e);
+            head = error(e instanceof IllegalStateException ? e.getMessage() : cmd + ": " + e);
+        } finally {
+            if (acts) screen.inputEnds();
         }
         reply(out, head, body);
         return false;
     }
 
     /**
-     * Waits `settle` ms for an action to start showing, then for `idle` ms
-     * without accessibility events (at most `timeout`), then dumps. A screen that
-     * never goes quiet is dumped anyway and flagged busy, where `uiautomator
-     * dump` gives up with "could not get idle state".
+     * The settled screen, or with `after` the next change since that event
+     * number, unsettled. A screen that never settles is dumped at the timeout
+     * and flagged busy, where `uiautomator dump` gives up with "could not get
+     * idle state".
      */
     private byte[] dump(JSONObject req, JSONObject head) throws Exception {
         long t0 = SystemClock.uptimeMillis();
-        long settle = req.optLong("settle", 0);
-        if (settle > 0) SystemClock.sleep(settle);
-        long idle = req.optLong("idle", 300);
-        long deadline = SystemClock.uptimeMillis() + req.optLong("timeout", 2000);
-        boolean busy = !waitForIdle(idle, deadline);
-        String activity = Automation.topActivity();
-        // After an action, a top activity from another package than the active
-        // window means the switch has not reached the accessibility tree yet.
-        // Not checked on a plain read: with the notification shade or a system
-        // dialog open the two disagree for as long as it stays open.
-        boolean switching = false;
-        if (settle > 0 && !req.optBoolean("windows")) {
-            while (activity != null && !activity.startsWith(activeWindowPackage() + "/")
-                    && SystemClock.uptimeMillis() < deadline) {
-                switching = true;
-                SystemClock.sleep(100);
-                busy = !waitForIdle(idle, deadline);
-                activity = Automation.topActivity();
-            }
-            switching = activity != null && !activity.startsWith(activeWindowPackage() + "/");
-        }
-        long t1 = SystemClock.uptimeMillis();
-        int[] display = Automation.display();
         boolean windows = req.optBoolean("windows");
-        String xml = null;
-        if (windows) automation.interactiveWindows(true);
-        automation.clearCache();
-        try {
-            for (int attempt = 0; attempt < 10 && xml == null; attempt++) {
-                if (attempt > 0) SystemClock.sleep(100);
-                xml = Hierarchy.dump(automation.ui, windows, display);
-            }
-        } finally {
-            if (windows) automation.interactiveWindows(false);
+        head.put("sinceInputMs", screen.sinceInput());
+        Screen.Shot shot = req.has("after")
+                ? screen.next(req.getLong("after"), req.optLong("wait", 500), windows)
+                : screen.settled(req.optLong("settle", 0), req.optLong("timeout", 3000), windows);
+        head.put("busy", shot.busy);
+        if (shot.busy && shot.why != null) head.put("why", shot.why);
+        head.put("activity", shot.activity);
+        head.put("seq", shot.seq);
+        head.put("tookMs", SystemClock.uptimeMillis() - t0);
+        if (shot.display != null) {
+            head.put("width", shot.display[0]);
+            head.put("height", shot.display[1]);
+            head.put("rotation", shot.display[2]);
         }
-        if (xml == null) throw new IllegalStateException("no window to dump");
-        head.put("busy", busy || switching);
-        head.put("activity", activity);
-        head.put("waitMs", t1 - t0);
-        head.put("dumpMs", SystemClock.uptimeMillis() - t1);
-        if (display != null) {
-            head.put("width", display[0]);
-            head.put("height", display[1]);
-            head.put("rotation", display[2]);
-        }
-        return xml.getBytes(StandardCharsets.UTF_8);
-    }
-
-    /** False when the screen was still changing at the deadline. */
-    private boolean waitForIdle(long idle, long deadline) {
-        long left = deadline - SystemClock.uptimeMillis();
-        if (left <= 0) return false;
-        try {
-            automation.ui.waitForIdle(Math.min(idle, left), left);
-            return true;
-        } catch (TimeoutException e) {
-            return false;
-        }
-    }
-
-    private String activeWindowPackage() {
-        android.view.accessibility.AccessibilityNodeInfo root = automation.ui.getRootInActiveWindow();
-        CharSequence pkg = root != null ? root.getPackageName() : null;
-        return pkg != null ? pkg.toString() : "";
+        return shot.xml.getBytes(StandardCharsets.UTF_8);
     }
 
     private byte[] screenshot(JSONObject req, JSONObject head) throws Exception {
@@ -295,7 +293,12 @@ final class Server {
         head.put("screenWidth", shot.getWidth());
         head.put("screenHeight", shot.getHeight());
         int width = req.optInt("width", 0);
-        if (width > 0 && width < shot.getWidth()) {
+        boolean smaller = width > 0 && width < shot.getWidth();
+        byte[] full = null;
+        if (smaller || req.optInt("grid", 0) > 0) {
+            if (req.optBoolean("full")) full = encode(shot, "png", 100);
+        }
+        if (smaller) {
             int height = Math.round(shot.getHeight() * (float) width / shot.getWidth());
             Bitmap scaled = Bitmap.createScaledBitmap(shot, width, height, true);
             shot.recycle();
@@ -303,14 +306,24 @@ final class Server {
         }
         int grid = req.optInt("grid", 0);
         if (grid > 0) shot = Grid.draw(shot, grid);
-        boolean jpeg = "jpeg".equals(req.optString("format"));
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream(512 * 1024);
-        shot.compress(jpeg ? Bitmap.CompressFormat.JPEG : Bitmap.CompressFormat.PNG,
-                req.optInt("quality", 85), bytes);
+        String format = req.optString("format", "png");
+        byte[] image = encode(shot, format, req.optInt("quality", 85));
         head.put("width", shot.getWidth());
         head.put("height", shot.getHeight());
-        head.put("format", jpeg ? "jpeg" : "png");
+        head.put("format", format);
+        head.put("bytes", image.length);
         shot.recycle();
+        if (full == null) return image;
+        byte[] both = java.util.Arrays.copyOf(image, image.length + full.length);
+        System.arraycopy(full, 0, both, image.length, full.length);
+        return both;
+    }
+
+    private static byte[] encode(Bitmap shot, String format, int quality) {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream(512 * 1024);
+        Bitmap.CompressFormat f = "jpeg".equals(format) ? Bitmap.CompressFormat.JPEG
+                : "webp".equals(format) ? Bitmap.CompressFormat.WEBP : Bitmap.CompressFormat.PNG;
+        shot.compress(f, quality, bytes);
         return bytes.toByteArray();
     }
 

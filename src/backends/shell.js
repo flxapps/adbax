@@ -8,8 +8,9 @@
 import { delay, fail, q } from '../util.js';
 
 export class ShellBackend {
-  constructor(adb) {
+  constructor(adb, releaseConnection = async () => false) {
     this.adb = adb;
+    this.releaseConnection = releaseConnection;
     this.name = 'shell';
   }
 
@@ -25,13 +26,13 @@ export class ShellBackend {
         'rm -f /sdcard/adbax.xml; uiautomator dump /sdcard/adbax.xml >/dev/null && cat /sdcard/adbax.xml', { soft: true });
       const j = f.indexOf('<hierarchy');
       if (j > -1) return { xml: f.slice(j), busy: false };
+      // Android has one accessibility connection for automation, and a running
+      // adbax server holds it. It starts again with the next command that wants it.
+      if (await this.releaseConnection()) continue;
       await delay(700);
     }
-    const holder = (await this.adb.shell('pidof adbax-server', { soft: true })).trim();
-    fail('uiautomator dump failed 3x. ' + (holder
-      ? 'The adbax server is holding the accessibility connection; `adbax server stop` first.'
-      : 'The screen may be mid-animation, showing a secure surface, or the app draws no\n' +
-        '       accessibility nodes. Try `adbax screenshot --small`.'));
+    fail('uiautomator dump failed 3x. The screen may be mid-animation, showing a secure surface, or the app draws no\n' +
+        '       accessibility nodes. Try `adbax screenshot --small`.');
   }
 
   tap(x, y) {

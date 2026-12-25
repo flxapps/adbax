@@ -2,14 +2,16 @@
 import { kind, label, shortId, tappable } from './tree.js';
 import { fail } from './util.js';
 
-const norm = (s) => (s || '').toLowerCase().trim();
+/** Apps set no-break spaces, no-break hyphens and curly quotes; whoever types a selector does not. */
+const norm = (s) => (s || '').toLowerCase()
+  .replace(/[\u00a0\u2007\u2009\u202f]/g, ' ').replace(/[\u2010\u2011]/g, '-')
+  .replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d\u201e]/g, '"').trim();
 
 /**
  * How well a node matches a query: exact before prefix before substring, and
  * within each, text before content-desc before hint and resource-id.
  */
-function score(n, q, re) {
-  const fields = [n.text, n.desc, n.hint, shortId(n), n.id];
+function score(n, q, re, fields = [n.text, n.desc, n.hint, shortId(n), n.id]) {
   let best = 0;
   fields.forEach((f, i) => {
     if (!f) return;
@@ -27,10 +29,14 @@ function score(n, q, re) {
 export function match(nodes, query, { regex = false, preferTappable = false } = {}) {
   const re = regex ? new RegExp(query, 'i') : null;
   const q = norm(query);
-  const hits = nodes
-    .filter((n) => n.w > 0 && n.h > 0)
-    .map((n) => ({ n, s: score(n, q, re) }))
-    .filter((h) => h.s > 0);
+  const visible = nodes.filter((n) => n.w > 0 && n.h > 0);
+  let hits = visible.map((n) => ({ n, s: score(n, q, re) })).filter((h) => h.s > 0);
+  // `ui` prints a row without a label of its own as "Battery / 100%", put together
+  // from what is inside it. What it prints has to be something one can tap.
+  if (!hits.length) {
+    hits = visible.filter((n) => !n.text && !n.desc && !n.hint && (tappable(n) || n.longClickable))
+      .map((n) => ({ n, s: score(n, q, re, [label(n)]) })).filter((h) => h.s > 0);
+  }
   if (!hits.length) return [];
   // A tap prefers something you can actually tap.
   if (preferTappable) hits.forEach((h) => { if (tappable(h.n)) h.s += 12; });
@@ -55,9 +61,10 @@ export function describe(n) {
  * row of the last `adbax ui`, anything else is matched against a fresh tree.
  *
  * `ctx` supplies the tree (`nodes()`), the last rows (`lastRows()`) and a line
- * naming the current screen for error messages (`where()`).
+ * naming the current screen for error messages (`where()`). With `until()` a label
+ * that is not there gets `waitMs` to appear, by default what is left of the 2 s after an action.
  */
-export async function resolve(sel, ctx, { forTap = false, nth, first = false, regex = false } = {}) {
+export async function resolve(sel, ctx, { forTap = false, nth, first = false, regex = false, waitMs } = {}) {
   if (/^-?\d+\s*,\s*-?\d+$/.test(sel)) {
     const [x, y] = sel.split(',').map((v) => +v.trim());
     return { x, y, how: 'coords' };
@@ -69,8 +76,12 @@ export async function resolve(sel, ctx, { forTap = false, nth, first = false, re
     const r = rows[idx] || fail(`index ${idx} not in the last dump (${rows.length} rows).`);
     return { x: r.x, y: r.y, how: `[${idx}] ${r.k} ${JSON.stringify(r.label)}` };
   }
-  const nodes = await ctx.nodes();
-  let hits = match(nodes, sel, { regex, preferTappable: forTap });
+  const find = (nodes) => match(nodes, sel, { regex, preferTappable: forTap });
+  let hits = [];
+  if (ctx.until) {
+    const nodes = await ctx.until((n) => find(n).length > 0, waitMs);
+    if (nodes) hits = find(nodes);
+  } else hits = find(await ctx.nodes());
   if (!hits.length) {
     fail(`no node matching ${JSON.stringify(sel)}.\n       Current screen: ${await ctx.where()}\n` +
       '       Run `adbax ui` to see what is there.');

@@ -15,7 +15,11 @@ export class Device {
     this.serial = serial;
     this.adb = new Adb(serial);
     this.server = new ServerBackend(this.adb);
-    this.shell = new ShellBackend(this.adb);
+    this.shell = new ShellBackend(this.adb, async () => {
+      if (!(await this.server.pid())) return false;
+      await this.server.stop();
+      return true;
+    });
     this.useServer = server;
     this.settle = settle;
     this.chosen = null;
@@ -29,10 +33,27 @@ export class Device {
         return (this.chosen = this.server);
       } catch (e) {
         if (!(e instanceof ServerUnavailable)) throw e;
-        if (!e.remembered) process.stderr.write(`adbax: on-device server unavailable (${e.message}); using uiautomator dump\n`);
+        this.fallBack(e);
       }
     }
     return (this.chosen = this.shell);
+  }
+
+  fallBack(e) {
+    process.stderr.write(`adbax: no on-device server (${e.message}); every read takes 2 s until it runs again\n`);
+    this.chosen = this.shell;
+  }
+
+  /** Runs `fn` on the backend, and on the shell instead when the server is lost on the way. */
+  async on(fn) {
+    const b = await this.backend();
+    try {
+      return await fn(b);
+    } catch (e) {
+      if (b !== this.server || !(e instanceof ServerUnavailable)) throw e;
+      this.fallBack(e);
+      return fn(this.shell);
+    }
   }
 
   async fast() {
@@ -40,29 +61,50 @@ export class Device {
   }
 
   /**
-   * The tree as XML. `afterAction` gives the screen time to react first: on
-   * the server a short settle and then a wait for accessibility events to
-   * stop, on the shell a fixed sleep (uiautomator waits a second on its own).
+   * The tree as XML, once the screen has settled. The server knows by itself
+   * whether an action came before and how the screen reacts to it (Screen.java).
+   * The shell knows nothing, so `afterAction` is a fixed sleep there, on top of
+   * the second uiautomator waits.
    */
   async dump({ afterAction = false, windows = false } = {}) {
-    const b = await this.backend();
-    if (b === this.server) {
-      const settle = this.settle !== undefined ? +this.settle : afterAction ? 150 : 0;
-      let d = await b.dump({ settle, idle: 300, timeout: afterAction ? 3000 : 2000, windows });
-      // A new activity's window can go quiet before its content is attached,
-      // which reads as an empty screen. Read again until something shows or
-      // two reads agree: a game's canvas stays empty, and that is the answer.
-      for (let i = 0; afterAction && i < 4 && interesting(parseTree(d.xml)).length === 0; i++) {
-        await delay(250);
-        const again = await b.dump({ idle: 300, timeout: 1500, windows });
-        if (again.xml === d.xml) break;
-        d = again;
+    return this.on((b) => {
+      if (b === this.server) {
+        return b.dump({ settle: +(this.settle || 0), timeout: afterAction ? 3000 : 2000, windows });
       }
-      return d;
+      if (windows) process.stderr.write('adbax: --windows needs the on-device server; showing the active window only\n');
+      return b.dump({ settle: this.settle !== undefined ? +this.settle : afterAction ? 700 : 0 });
+    });
+  }
+
+  /**
+   * Reads until `test(nodes)` holds on a settled screen or the time is up.
+   * Resolves the nodes, or null. On the server every accessibility event brings
+   * the next read, so this ends right after the screen gets there. Without `ms` it
+   * waits up to 2 s after the last action, and not at all when there was none.
+   */
+  async until(test, ms) {
+    const started = Date.now();
+    let d = await this.dump();
+    if (ms === undefined) {
+      const since = d.head ? d.head.sinceInputMs : -1;
+      ms = since < 0 ? 0 : Math.max(0, 2000 - since);
     }
-    if (windows) process.stderr.write('adbax: --windows needs the on-device server; showing the active window only\n');
-    const settle = this.settle !== undefined ? +this.settle : afterAction ? 700 : 0;
-    return b.dump({ settle });
+    const deadline = started + ms;
+    for (;;) {
+      const nodes = parseTree(d.xml);
+      if (test(nodes)) return nodes;
+      const left = deadline - Date.now();
+      if (left <= 0) return null;
+      if (!d.head) {
+        await delay(Math.min(600, left));
+        d = await this.dump();
+        continue;
+      }
+      const seen = d;
+      d = await this.on((b) => (b === this.server ? b.next(seen.head.seq, { wait: Math.min(500, left) }) : b.dump()));
+      // Seen in passing does not count: it may be on its way in or out.
+      if (d.head && test(parseTree(d.xml))) d = await this.dump();
+    }
   }
 
   async tree(opts) {
@@ -70,17 +112,10 @@ export class Device {
     return parseTree(xml);
   }
 
-  // Polling loops (wait, scroll-to) can go much faster when a read is cheap.
-  async pollInterval() {
-    return (await this.fast()) ? 150 : 600;
-  }
-
-  async tap(x, y) { return (await this.backend()).tap(x, y); }
-  async swipe(x1, y1, x2, y2, ms) { return (await this.backend()).swipe(x1, y1, x2, y2, ms); }
-
-  async key(codes, opts) { return (await this.backend()).key(codes, opts); }
-
-  async type(text) { return (await this.backend()).type(text); }
+  tap(x, y) { return this.on((b) => b.tap(x, y)); }
+  swipe(x1, y1, x2, y2, ms) { return this.on((b) => b.swipe(x1, y1, x2, y2, ms)); }
+  key(codes, opts) { return this.on((b) => b.key(codes, opts)); }
+  type(text) { return this.on((b) => b.type(text)); }
 
   /** The field with input focus: {focused, editable, text, password}, or null if unknown. */
   async focus() {
@@ -108,7 +143,7 @@ export class Device {
     return text;
   }
 
-  async screenshot(opts) { return (await this.backend()).screenshot(opts); }
+  screenshot(opts) { return this.on((b) => b.screenshot(opts)); }
 
   async keyboardUp() {
     const o = await this.adb.shell('dumpsys input_method | grep -E "mInputShown|mServedView" | head -3', { soft: true });
@@ -156,12 +191,11 @@ export class Device {
     if ((await this.fast()) && this.server.info && this.server.info.width) {
       return { width: this.server.info.width, height: this.server.info.height };
     }
-    const m = (await this.adb.shell('wm size', { soft: true })).match(/(\d+)x(\d+)(?![\s\S]*\d+x\d+)/);
-    if (!m) return { width: 1080, height: 1920 };
+    const cur = (await this.adb.shell("dumpsys window displays 2>/dev/null | grep -m1 -o 'cur=[0-9]*x[0-9]*'", { soft: true })).match(/(\d+)x(\d+)/);
+    if (cur) return { width: +cur[1], height: +cur[2] };
     // `wm size` is the physical, unrotated size.
-    const rot = (await this.adb.shell("dumpsys input | grep -m1 SurfaceOrientation", { soft: true })).match(/(\d)\s*$/);
-    const turned = rot && (rot[1] === '1' || rot[1] === '3');
-    return turned ? { width: +m[2], height: +m[1] } : { width: +m[1], height: +m[2] };
+    const m = (await this.adb.shell('wm size', { soft: true })).match(/(\d+)x(\d+)(?![\s\S]*\d+x\d+)/);
+    return m ? { width: +m[1], height: +m[2] } : { width: 1080, height: 1920 };
   }
 
   // The rows of the last `ui`, so `tap 3` can skip a fresh dump.

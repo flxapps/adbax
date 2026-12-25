@@ -80,8 +80,17 @@ export async function screenshot(ctx) {
   const width = +(flags.width || flags.scale || 0) || (flags.small || flags.grid ? 540 : 0);
   const grid = flags.grid ? (flags.grid === true ? Math.round((width || 540) / 6) : +flags.grid) : 0;
   const jpeg = /\.jpe?g$/i.test(dest);
-  const shot = await dev.screenshot({ width, grid, format: jpeg ? 'jpeg' : 'png', quality: +(flags.quality || 80) });
+  const webp = /\.webp$/i.test(dest);
+  const shot = await dev.screenshot({ width, grid, full: true, format: jpeg ? 'jpeg' : webp ? 'webp' : 'png',
+    quality: +(flags.quality || 80) });
+  if (webp && !shot.scaled) {
+    dest = dest.replace(/webp$/i, 'png');
+    process.stderr.write('adbax: WebP needs the on-device server; saved as PNG\n');
+  }
   fs.writeFileSync(dest, shot.data);
+  // The small one is for reading, this one for the record and for a closer look.
+  const fullDest = dest.replace(/\.\w+$/, '') + '.full.png';
+  if (shot.full || (!shot.scaled && (width || grid))) fs.writeFileSync(fullDest, shot.full || shot.data);
   if (grid && !shot.scaled) process.stderr.write('adbax: --grid needs the on-device server; saved without it\n');
   const device = shot.screenWidth ? { width: shot.screenWidth, height: shot.screenHeight } : await dev.screenSize();
   let w = shot.width || (width || device.width);
@@ -97,7 +106,9 @@ export async function screenshot(ctx) {
   const h = shot.height || Math.round(device.height * w / device.width);
   dev.saveShot({ width: w, height: h, deviceWidth: device.width, deviceHeight: device.height });
   ctx.out(dest);
-  if (w !== device.width) process.stderr.write(`${w}x${h} of ${device.width}x${device.height}: tap x,y --shot takes these pixels\n`);
+  if (w !== device.width) {
+    process.stderr.write(`${w}x${h} of ${device.width}x${device.height}: tap x,y --shot takes these pixels. Full size: ${fullDest}\n`);
+  }
 }
 
 export async function record(ctx) {

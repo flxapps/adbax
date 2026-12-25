@@ -4,6 +4,7 @@ import { resolveSerial } from './adb.js';
 import { Device } from './device.js';
 import { AdbaxError } from './util.js';
 import * as apps from './commands/apps.js';
+import { batch } from './commands/batch.js';
 import * as device from './commands/device.js';
 import * as screen from './commands/screen.js';
 import * as server from './commands/server.js';
@@ -13,7 +14,7 @@ import * as touch from './commands/touch.js';
 const COMMANDS = {
   ...device, ...screen, ...apps, ...system, ...server,
   ...touch, 'scroll-to': touch.scrollTo, 'hide-keyboard': touch.hideKeyboard,
-  press: touch.longpress, text: touch.type, screencap: screen.screenshot, logcat: system.log, ls: apps.apps,
+  press: touch.longpress, text: touch.type, screencap: screen.screenshot, logcat: system.log, ls: apps.apps, batch,
 };
 delete COMMANDS.scrollTo;
 delete COMMANDS.hideKeyboard;
@@ -22,11 +23,14 @@ export const HELP = `adbax - drive an Android device or emulator by its accessib
 
   DEVICE    devices | use <serial|-> | avds | boot <avd> [--cold --wipe --no-window --gpu host --memory MB --cores N] | kill [--all]
   SEE       ui [--all --full --json --raw --windows] | find <text> | inspect <text> | current
-            screenshot [path] [--small --width N --grid [step]]  (a .jpg path saves JPEG)
+            screenshot [path] [--small --width N --grid [step]]  (.jpg or .webp by the path; a scaled one
+            keeps the full size next to it as .full.png)
   TOUCH     tap <text|n|x,y> | longpress <sel> [--dur ms] | type <text> [--into <sel>] [--clear --set --enter]
             key <back|home|enter|recents|del|...|KEYCODE_*> [--long] | back | home | recents | hide-keyboard
             swipe <up|down|left|right|x1,y1,x2,y2> [--dur ms] [--in <sel>]
             scroll-to <text> [--max 12] [--dir up|down] [--tap]  |  wait <text> [--timeout 15] [--gone]
+  SEVERAL   batch '<step> [=> <condition>]' ...    one call, stops at the first that fails; a condition is what wait takes
+            batch 'tap "Add drink" => Volume' 'type 0.5 --into Volume' 'tap Save => Saving --gone'
   APPS      apps [filter] [--system] | launch <pkg> | start <pkg/.Act> | stop <pkg> | clear <pkg>
             install <apk> [splits...] | uninstall <pkg> | deeplink <url> [pkg] | perm <grant|revoke> <pkg> <PERM> | perms <pkg>
   DEBUG     log [pkg] [--lines N --grep re --level E] | crash | clearlog | record [secs] [path]
@@ -66,6 +70,7 @@ export async function main(argv) {
   const ctx = {
     pos,
     flags,
+    commands: COMMANDS,
     out: (s) => process.stdout.write(s + '\n'),
     async device() {
       if (!dev) {

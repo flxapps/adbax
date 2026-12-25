@@ -29,26 +29,40 @@ adbax tap "Network & Internet"
 
 The first call starts a small server on the device (about a second). After
 that a read takes 0.2-0.3 s end to end, so reading after every step is cheap.
-If adbax says the server is unavailable it has fallen back to `uiautomator dump`
-at about 2 s per read; budget for that and do not poll `ui` in a loop.
+If adbax says there is no on-device server, every read takes 2 s: `adbax server
+restart`, and `adbax server log` if that does not help.
 
 ## The loop
 
-Chain steps in **one** Bash call; each `adbax` is its own process and `&&` costs
-nothing:
+Put every step you already know into **one** call. A turn of yours costs 5 to
+10 s, a step about half a second:
 
 ```bash
-adbax launch com.example.app && adbax wait "Start" && adbax tap "Settings" --ui
+adbax launch com.example.app && adbax batch <<'E'
+tap "Add drink" => "Create from scratch"
+type Porter --into Name
+tap Save => Saving --gone => Porter
+E
 ```
 
-`--ui` on any action prints the screen it led to, after waiting for the
-transition to finish. Use it whenever you need to see the result.
+After `=>` stands what has to be true before the next step: a label, or one with
+`--gone`, `--re`, `--timeout 20`, or `--changed` alone. The batch stops at the
+first step that fails, says which, and shows the screen there; at the end it shows
+the last screen. `--ui` does that for a single action.
+
+**No `sleep`, anywhere.** Every read waits by itself until the screen has settled:
+events quiet, transition over, the new window there and filled, two equal reads. A
+`tap` on a label that is still on its way waits for it, up to 2 s after the last
+action. For anything slower, name it: `=> "Label"` or `adbax wait`. Do not tap or
+swipe with `adb shell input`: adbax does not know about those, so the read after
+one may come too early.
 
 | Want | Command |
 | --- | --- |
 | see the screen | `adbax ui` (`--all` includes layout nodes, `--full` adds classes, `--windows` adds system bars and the keyboard) |
 | find one thing | `adbax find "Delete"` (cheaper to read than a full dump) |
 | everything about a node | `adbax inspect "Delete"` (attributes plus ancestor chain) |
+| several steps | `adbax batch 'tap Menu => Settings' 'tap Settings'` |
 | tap | `adbax tap "Sign in"` / `adbax tap 5` / `adbax tap 540,1200` |
 | type | `adbax type you@example.com --into Email --enter` |
 | replace a field's text | `adbax type "new" --into Name --clear` |
@@ -59,7 +73,7 @@ transition to finish. Use it whenever you need to see the result.
 Selectors match **text, content-desc and resource-id**, case-insensitively,
 exact before prefix before substring. A match that is not itself clickable
 resolves to its nearest clickable ancestor, so `adbax tap "mobile, data usage"`
-hits the whole row. `--re` switches to a regex.
+hits the whole row. A label as `ui` prints it, `"Battery / 100%"`, works too. `--re` switches to a regex.
 
 **Ambiguity exits 2 and lists the candidates** rather than picking one. Narrow
 the query, or pass `--nth N` / `--first`. Treat that list as the answer, not as
@@ -92,13 +106,15 @@ adbax swipe 100,800,440,800 --shot --dur 400
 
 Read the labels off the grid rather than estimating. `--shot` always refers to
 the last screenshot taken on that device, so take a fresh one after the screen
-moves. `adbax screenshot --small` is the same image without the grid.
+moves. `adbax screenshot --small` is the same image without the grid. Read that
+one, not the full size, which is kept next to it as `.full.png` for the record
+and for a closer look.
 
 ## The server holds the accessibility connection
 
 Android allows one UiAutomation client at a time. While the adbax server runs,
 `uiautomator dump`, UiAutomator or screenshot instrumentation tests, Appium and
-Maestro cannot connect. Before running instrumentation tests, `adbax server stop`.
+Maestro cannot connect (`adbax ui --no-server` stops the server by itself). Before running instrumentation tests, `adbax server stop`.
 It also exits on its own after ten minutes without a request.
 
 ## Device and app management

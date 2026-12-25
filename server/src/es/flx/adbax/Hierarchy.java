@@ -8,6 +8,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Serialises the accessibility tree in the format `uiautomator dump` writes, so
@@ -19,39 +20,52 @@ import java.util.List;
 final class Hierarchy {
     private Hierarchy() {}
 
-    /** Returns null when there is no window to dump (mid-transition, screen off). */
-    static String dump(UiAutomation ui, boolean allWindows, int[] display) {
-        int width = display != null ? display[0] : 0;
-        int height = display != null ? display[1] : 0;
+    /** The window the root belongs to. */
+    static String dump(AccessibilityNodeInfo root, int[] display) {
+        StringBuilder sb = head(display);
+        node(sb, root, 0, width(display), height(display), null);
+        return sb.append("</hierarchy>").toString();
+    }
+
+    /** Every window; null when none has a root (mid-transition). */
+    static String dumpAll(UiAutomation ui, int[] display) {
+        StringBuilder sb = head(display);
+        int roots = 0;
+        List<AccessibilityWindowInfo> windows = ui.getWindows();
+        // getWindows() lists the topmost window first; emit bottom-up so
+        // later nodes are the ones drawn on top.
+        for (int i = windows.size() - 1; i >= 0; i--) {
+            AccessibilityWindowInfo w = windows.get(i);
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null) continue;
+            node(sb, root, 0, width(display), height(display), windowType(w.getType()));
+            roots++;
+        }
+        return roots == 0 ? null : sb.append("</hierarchy>").toString();
+    }
+
+    /** Whether any node in a dump has a label or something to act on. */
+    static boolean hasContent(String xml) {
+        return xml.contains(" clickable=\"true\"") || xml.contains(" checkable=\"true\"")
+                || xml.contains(" long-clickable=\"true\"")
+                || LABEL.matcher(xml).find();
+    }
+
+    private static final Pattern LABEL = Pattern.compile(" (?:text|content-desc)=\"[^\"]");
+
+    private static StringBuilder head(int[] display) {
         StringBuilder sb = new StringBuilder(128 * 1024);
         sb.append("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>");
         sb.append("<hierarchy rotation=\"").append(display != null ? display[2] : 0).append('"');
-        if (display != null) sb.append(" width=\"").append(width).append("\" height=\"").append(height).append('"');
-        sb.append('>');
-
-        int roots = 0;
-        if (allWindows) {
-            List<AccessibilityWindowInfo> windows = ui.getWindows();
-            // getWindows() lists the topmost window first; emit bottom-up so
-            // later nodes are the ones drawn on top.
-            for (int i = windows.size() - 1; i >= 0; i--) {
-                AccessibilityWindowInfo w = windows.get(i);
-                AccessibilityNodeInfo root = w.getRoot();
-                if (root == null) continue;
-                node(sb, root, 0, width, height, windowType(w.getType()));
-                roots++;
-            }
-        } else {
-            AccessibilityNodeInfo root = ui.getRootInActiveWindow();
-            if (root != null) {
-                node(sb, root, 0, width, height, null);
-                roots++;
-            }
+        if (display != null) {
+            sb.append(" width=\"").append(display[0]).append("\" height=\"").append(display[1]).append('"');
         }
-        if (roots == 0) return null;
-        sb.append("</hierarchy>");
-        return sb.toString();
+        return sb.append('>');
     }
+
+    private static int width(int[] display) { return display != null ? display[0] : 0; }
+
+    private static int height(int[] display) { return display != null ? display[1] : 0; }
 
     private static void node(StringBuilder sb, AccessibilityNodeInfo n, int index, int width, int height,
                              String window) {

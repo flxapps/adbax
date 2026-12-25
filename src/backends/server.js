@@ -7,6 +7,11 @@
  * since it started and knows when the screen went quiet. A read on a settled
  * screen costs tens of milliseconds instead of a second of forced waiting.
  *
+ * An action is answered twice: "accepted" on a line of its own just before it is
+ * carried out, then the result. Without the first line it did not happen and may
+ * be sent again. With only the first line nobody knows, and a second tap could
+ * do harm, so that is reported instead.
+ *
  * The jar's MD5 is the version handshake: the host passes it as --token, the
  * server echoes it, and a server answering with another token is an older
  * build and gets replaced.
@@ -23,6 +28,9 @@ const PROCESS = 'adbax-server';
 const REMOTE_JAR = '/data/local/tmp/adbax-server.jar';
 const REMOTE_LOG = '/data/local/tmp/adbax-server.log';
 const MIN_SDK = 24;
+const ACCEPTED = Buffer.from('accepted\n');
+/** How long a failed start keeps later calls from trying again. */
+const RETRY_AFTER_MS = 60_000;
 export const JAR = fileURLToPath(new URL('../../server/adbax-server.jar', import.meta.url));
 
 let jarMd5;
@@ -38,12 +46,7 @@ function token() {
 export const idleSeconds = () => +(process.env.ADBAX_SERVER_IDLE || 600);
 
 /** The server cannot run here; the caller falls back to the shell backend. */
-export class ServerUnavailable extends AdbaxError {
-  constructor(message, { remembered = false } = {}) {
-    super(message);
-    this.remembered = remembered;
-  }
-}
+export class ServerUnavailable extends AdbaxError {}
 
 export class ServerBackend {
   constructor(adb) {
@@ -87,7 +90,7 @@ export class ServerBackend {
    * answered: adb accepts a forwarded connection even with no server behind
    * it and then closes it straight away.
    */
-  send(req, timeoutMs = 15_000) {
+  send(req, timeoutMs = 15_000, seen = {}) {
     const started = performance.now();
     return new Promise((resolve) => {
       const sock = net.connect(this.port, '127.0.0.1');
@@ -99,7 +102,11 @@ export class ServerBackend {
       sock.on('close', () => {
         clearTimeout(timer);
         trace(`server ${req.cmd}`, started);
-        const buf = Buffer.concat(chunks);
+        let buf = Buffer.concat(chunks);
+        if (buf.subarray(0, ACCEPTED.length).equals(ACCEPTED)) {
+          seen.accepted = true;
+          buf = buf.subarray(ACCEPTED.length);
+        }
         const nl = buf.indexOf(10);
         if (nl < 0) return resolve(null);
         try {
@@ -141,26 +148,65 @@ export class ServerBackend {
   }
 
   async request(req, timeoutMs) {
-    await this.ensure();
-    let res = await this.send(req, timeoutMs);
-    if (!res) {
-      // It exited between requests (idle timeout, killed). Start it once more.
-      this.ready = false;
+    let res = null;
+    for (let attempt = 0; attempt < 2 && !res; attempt++) {
+      // It can exit between two requests: idle timeout, killed, device rebooted.
+      if (attempt) this.ready = false;
       await this.ensure();
-      res = await this.send(req, timeoutMs);
+      const seen = {};
+      res = await this.send(req, timeoutMs, seen);
+      if (!res && seen.accepted) {
+        this.ready = false;
+        throw new AdbaxError(`the on-device server died during the ${req.cmd}. It may have happened: read the screen before doing it again.`);
+      }
     }
-    if (!res) throw new AdbaxError(`server gave no answer to ${req.cmd}; see \`adbax server log\``);
+    if (!res) {
+      this.ready = false;
+      throw new ServerUnavailable(`no answer to ${req.cmd}`);
+    }
     if (!res.head.ok) throw new AdbaxError(res.head.error);
     return res;
   }
 
-  async start({ idle = idleSeconds(), force = false } = {}) {
+  /**
+   * One start at a time per device. Two processes that both find no server
+   * would otherwise each kill the one the other has just started.
+   */
+  async start(opts) {
+    const lock = cachePath(`start-${serialKey(this.adb.serial)}.lock`);
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+      try {
+        fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+        break;
+      } catch (e) {
+        if (e.code !== 'EEXIST') throw e;
+      }
+      const holder = +readText(lock);
+      let alive = Date.now() < deadline;
+      if (alive && holder) { try { process.kill(holder, 0); } catch (e) { alive = e.code === 'EPERM'; } }
+      if (!alive) { fs.rmSync(lock, { force: true }); continue; }
+      await delay(100);
+      const port = await this.findPort();
+      if (!port) continue;
+      this.port = port;
+      const ping = await this.send({ cmd: 'ping' }, 2000);
+      if (this.current(ping) && !(opts && opts.force)) return ping.head;
+    }
+    try {
+      return await this.launch(opts);
+    } finally {
+      fs.rmSync(lock, { force: true });
+    }
+  }
+
+  async launch({ idle = idleSeconds(), force = false, retries = 2 } = {}) {
     const marker = readJson(this.markerFile);
-    if (!force && marker && marker.token === token() && marker.unsupported) {
-      throw new ServerUnavailable(marker.unsupported, { remembered: true });
+    if (!force && marker && marker.token === token() && marker.unsupported && Date.now() < marker.until) {
+      throw new ServerUnavailable(marker.unsupported);
     }
     const sdk = +(await this.adb.shell('getprop ro.build.version.sdk')).trim();
-    if (sdk < MIN_SDK) this.unsupported(`Android API ${sdk}; the server needs ${MIN_SDK} or newer`);
+    if (sdk < MIN_SDK) this.failed(`Android API ${sdk}; the server needs ${MIN_SDK} or newer`, 86_400_000);
 
     const remote = (await this.adb.shell(`md5sum ${REMOTE_JAR} 2>/dev/null`, { soft: true })).split(/\s/)[0];
     if (remote !== token()) await this.adb.run(['push', JAR, REMOTE_JAR]);
@@ -173,8 +219,8 @@ export class ServerBackend {
       `>${REMOTE_LOG} 2>&1 &`);
     this.port = await this.forward();
 
-    const deadline = Date.now() + 10_000;
-    for (let i = 0; Date.now() < deadline; i++) {
+    const started = Date.now();
+    for (let i = 0; Date.now() - started < 20_000; i++) {
       await delay(i < 10 ? 60 : 200);
       const ping = await this.send({ cmd: 'ping' }, 2000);
       if (this.current(ping)) {
@@ -183,24 +229,27 @@ export class ServerBackend {
       }
       if (i < 4) continue;
       const log = (await this.adb.shell(`cat ${REMOTE_LOG}`, { soft: true })).trim();
-      const crashed = /Exception|Error/.test(log);
-      // Until the VM applies --nice-name the process is still "app_process",
-      // so only call it dead after a grace period, or on a stack trace.
-      if (crashed || (Date.now() > deadline - 7000 && !(await this.running()))) {
-        if (/already registered/i.test(log)) {
-          throw new ServerUnavailable('another UiAutomation client holds the accessibility connection ' +
-            '(an instrumentation test, uiautomator, Appium, Maestro). Stop it, or pass --no-server.');
+      // A stack trace, or no process at all once a loaded device had time to create one.
+      if (!/Exception|Error/.test(log) && (Date.now() - started < 5000 || (await this.running()))) continue;
+      if (/already registered/i.test(log)) {
+        // A `uiautomator dump` lets go after two seconds, a test run does not.
+        if (retries > 0) {
+          await delay(1200);
+          return this.launch({ idle, force: true, retries: retries - 1 });
         }
-        const reason = log.split('\n').find((l) => /Exception|Error/.test(l)) || log.split('\n')[0] || 'exited at start';
-        await this.kill();
-        this.unsupported(`server failed to start: ${reason.trim()}`);
+        this.failed('another UiAutomation client holds the accessibility connection ' +
+          '(an instrumentation test, uiautomator, Appium, Maestro). Stop it, or pass --no-server.');
       }
+      const reason = log.split('\n').find((l) => /Exception|Error/.test(l)) || log.split('\n')[0] || 'exited at start';
+      await this.kill();
+      this.failed(`server failed to start: ${reason.trim()}`);
     }
-    throw new ServerUnavailable('server did not answer within 10 s; see `adbax server log`');
+    this.failed('server did not answer within 20 s; see `adbax server log`');
   }
 
-  unsupported(reason) {
-    writeJson(this.markerFile, { token: token(), unsupported: reason, at: new Date().toISOString() });
+  /** Remembered for a minute, so that not every call pays for another attempt. */
+  failed(reason, ms = RETRY_AFTER_MS) {
+    writeJson(this.markerFile, { token: token(), unsupported: reason, until: Date.now() + ms });
     throw new ServerUnavailable(reason);
   }
 
@@ -214,11 +263,11 @@ export class ServerBackend {
    * shell that runs it.
    */
   async running() {
-    return (await this.adb.shell(`pgrep -f '[a]dbx-server'`, { soft: true })).trim() !== '';
+    return (await this.adb.shell(`pgrep -f '[a]dbax-server'`, { soft: true })).trim() !== '';
   }
 
   async kill() {
-    await this.adb.shell(`pkill -f '[a]dbx-server'; sleep 0.1`, { soft: true });
+    await this.adb.shell(`pkill -f '[a]dbax-server'; sleep 0.1`, { soft: true });
   }
 
   /** Ping without starting anything. */
@@ -245,9 +294,15 @@ export class ServerBackend {
 
   // ---------------------------------------------------------------- backend
 
-  async dump({ settle = 0, idle = 300, timeout = 2000, windows = false } = {}) {
-    const res = await this.request({ cmd: 'dump', settle, idle, timeout, windows }, settle + timeout + 10_000);
+  async dump({ settle = 0, timeout = 2000, windows = false } = {}) {
+    const res = await this.request({ cmd: 'dump', settle, timeout, windows }, settle + timeout + 20_000);
     return { xml: res.body.toString('utf8'), busy: res.head.busy, head: res.head };
+  }
+
+  /** The tree after the next accessibility event later than `after`, or after `wait` ms; not settled. */
+  async next(after, { wait = 500, windows = false } = {}) {
+    const res = await this.request({ cmd: 'dump', after, wait, windows }, wait + 20_000);
+    return { xml: res.body.toString('utf8'), busy: true, head: res.head };
   }
 
   tap(x, y) {
@@ -287,10 +342,11 @@ export class ServerBackend {
     return (await this.request({ cmd: 'activity' })).head.activity || null;
   }
 
-  async screenshot({ width = 0, grid = 0, format = 'png', quality = 85 } = {}) {
-    const res = await this.request({ cmd: 'screenshot', width, grid, format, quality }, 20_000);
+  async screenshot({ width = 0, grid = 0, format = 'png', quality = 85, full = false } = {}) {
+    const res = await this.request({ cmd: 'screenshot', width, grid, format, quality, full }, 20_000);
     return {
-      data: res.body, format: res.head.format, width: res.head.width, height: res.head.height, scaled: true,
+      data: res.body.subarray(0, res.head.bytes), full: res.body.length > res.head.bytes ? res.body.subarray(res.head.bytes) : null,
+      format: res.head.format, width: res.head.width, height: res.head.height, scaled: true,
       screenWidth: res.head.screenWidth, screenHeight: res.head.screenHeight,
     };
   }

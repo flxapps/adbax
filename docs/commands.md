@@ -15,7 +15,7 @@ failure. Errors go to stderr as `adbax: <message>`.
 | --- | --- |
 | `-s <serial>` | the device to talk to; otherwise `$ANDROID_SERIAL`, then the pinned device, then the only one online |
 | `--ui` | after an action, print the screen it led to (saves a separate `adbax ui`) |
-| `--settle <ms>` | how long to give the screen after an action before reading it. Default: 150 with the server, which then also waits for events to stop; 700 without |
+| `--settle <ms>` | an extra pause before a read. Not needed with the server, which waits until the screen has settled; without it the default after an action is 700 |
 | `--nth N` / `--first` | pick one of several matches instead of exiting 2 |
 | `--re` | the selector is a regular expression |
 | `--shot` | `x,y` are pixels of the last screenshot, not of the screen |
@@ -28,7 +28,11 @@ Anything that takes a selector accepts:
 - **text**: matched against text, content-desc, hint and resource-id,
   case-insensitively. Exact beats prefix beats substring; text beats
   content-desc beats ids. A tap prefers clickable nodes, and a match that is not
-  clickable itself resolves to its nearest clickable ancestor.
+  clickable itself resolves to its nearest clickable ancestor. When nothing
+  matches, the labels `ui` puts together from a row's contents count too, so
+  `tap "Battery / 100%"` works as printed. No-break spaces and hyphens and curly
+  quotes match their plain forms. Within 2 s after an action a label that is not
+  there yet is waited for; `--timeout <s>` sets another limit.
 - **a row number**, `5` or `#5`: row 5 of the last `adbax ui`, `find`, `wait` or
   `scroll-to`, without reading the screen again. Valid until the screen changes.
 - **coordinates**, `540,1200`: taken as they are, or scaled from the last
@@ -57,8 +61,8 @@ Anything that takes a selector accepts:
 | `find <text>` | only the nodes matching a selector, with their row numbers |
 | `inspect <text>` | every attribute of the best match, and its ancestor chain |
 | `current` | the focused window and the resumed activity |
-| `screenshot [path]` | writes a PNG (a `.jpg` path writes JPEG) and prints the path. Defaults to `~/.cache/adbax/shot.png` |
-| `screenshot --small` | 540 px wide JPEG. For Claude that is about 690 image tokens, where a full-size 1080x1920 screenshot is about 1,840 |
+| `screenshot [path]` | writes a PNG (a `.jpg` or `.webp` path writes that) and prints the path. Defaults to `~/.cache/adbax/shot.png` |
+| `screenshot --small` | 540 px wide JPEG, with the full size next to it as `<name>.full.png`. For Claude that is about 690 image tokens, where a full-size 1080x1920 screenshot is about 1,840 |
 | `screenshot --width N` | any width, scaled on the device |
 | `screenshot --quality N` | JPEG quality, 80 by default |
 | `screenshot --grid [step]` | a labelled coordinate grid over the image, in the image's own pixels (default: a sixth of its width). Needs the server |
@@ -88,7 +92,7 @@ Row kinds: `TAP` clickable, `EDIT` a text field, `CHK[x]`/`CHK[ ]` checkable,
 | `swipe <dir> --in <selector>` | the same inside one node, a carousel or a list |
 | `swipe x1,y1,x2,y2 [--dur ms]` | between two points, 300 ms by default |
 | `scroll-to <text> [--max 12] [--dir up\|down] [--tap]` | swipes the largest scroll container until the text shows up, then optionally taps it |
-| `wait <text> [--timeout 15] [--gone]` | blocks until the text appears (or disappears) |
+| `wait <text> [--timeout 15] [--gone]` | blocks until the text appears (or disappears) on a settled screen |
 
 `type` sends key events where the virtual keyboard map has the characters and
 sets the field's text through `ACTION_SET_TEXT` where it does not, so `Grüße`
@@ -96,6 +100,23 @@ and `日本` arrive intact with the server. Without it, `input text` drops
 non-ASCII on most builds and adbax warns about it. After typing, `type` reads the
 field back and says so when it holds something else, a sign that an IME
 autocorrected it or that characters went missing.
+
+## Several steps in one call
+
+```sh
+adbax batch 'tap "Add drink" => "Create from scratch"' 'type Porter --into Name' 'tap Save => Saving --gone => Porter'
+```
+
+Each argument is one step, or each line on stdin: any adbax command, then
+optionally `=>` and a condition, several if need be. A condition takes what
+`wait` takes, a label with `--gone`, `--re` or `--timeout` (10 s by default), or
+`--changed`: the screen shows something else than before the step. `pause <ms>`
+is a step of its own, for things that take their time on purpose.
+
+It stops at the first step or condition that fails, says which one, prints the
+screen there and exits with that step's status. A batch that went through prints
+the last screen, unless `--quiet`. An action without a condition that left the
+screen as it was says so. All steps are parsed before the first one runs.
 
 ## Apps
 

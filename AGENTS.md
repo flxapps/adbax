@@ -13,6 +13,11 @@
   change there by diffing `adbax ui` against `adbax ui --no-server` on the same
   screen (stop the server first: they cannot both hold the connection).
 
+- A read must never return a screen that is still on its way: agents act on it.
+  `Screen.java` lists what counts as settled. A change there is checked by reading
+  right after an action and again two seconds later, on a loaded emulator too, and
+  with `adb shell am start` and `input tap`, which the server does not know about.
+
 ## Building and checking
 
 ```sh

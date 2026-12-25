@@ -20,17 +20,19 @@ import java.lang.reflect.Method;
  * Everything that creates and connects it is hidden API, reached by reflection
  * because the signatures move between releases: up to Android 13 the
  * constructor takes a Looper, later ones may take a Context instead.
+ *
+ * It is never disconnected, the process just ends and Android drops the
+ * connection with it. UiAutomation.disconnect() would put the screen rotation
+ * back to what it was when the server started.
  */
 final class Automation {
     /** UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES, API 24. Keeps TalkBack running. */
     private static final int FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES = 1;
 
     final UiAutomation ui;
-    private final HandlerThread thread;
 
-    private Automation(UiAutomation ui, HandlerThread thread) {
+    private Automation(UiAutomation ui) {
         this.ui = ui;
-        this.thread = thread;
     }
 
     static Automation connect() throws Exception {
@@ -53,7 +55,7 @@ final class Automation {
         info.flags |= AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
                 | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
         ui.setServiceInfo(info);
-        return new Automation(ui, thread);
+        return new Automation(ui);
     }
 
     /**
@@ -135,6 +137,18 @@ final class Automation {
         return (Context) m.invoke(thread);
     }
 
+    /** False only when the default display is known to be off. */
+    static boolean screenOn() {
+        try {
+            Object global = Class.forName("android.hardware.display.DisplayManagerGlobal")
+                    .getMethod("getInstance").invoke(null);
+            Display d = (Display) global.getClass().getMethod("getRealDisplay", int.class).invoke(global, 0);
+            return d.getState() != Display.STATE_OFF;
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
     /** {width, height, rotation} of the default display, or null if the hidden API is gone. */
     static int[] display() {
         try {
@@ -189,17 +203,6 @@ final class Automation {
             // API 26-28: still on IActivityManager.
             return Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
         }
-    }
-
-    void disconnect() {
-        try {
-            Method m = UiAutomation.class.getDeclaredMethod("disconnect");
-            m.setAccessible(true);
-            m.invoke(ui);
-        } catch (Exception ignored) {
-            // The process is about to exit; binder death unregisters it anyway.
-        }
-        thread.quitSafely();
     }
 
     private static Exception unwrap(InvocationTargetException e) {

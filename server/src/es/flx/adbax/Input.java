@@ -65,7 +65,6 @@ final class Input {
         return setText(ui, text, true) != null ? "settext" : null;
     }
 
-    /** The node holding input focus, or null. */
     /**
      * The field with input focus. findFocus misses one inside a dialog or bottom sheet,
      * which is its own window, so the active window is searched as well: its focused
