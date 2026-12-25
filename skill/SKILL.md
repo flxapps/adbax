@@ -50,7 +50,7 @@ After `=>` stands what has to be true before the next step: a label, or one with
 first step that fails, says which, and shows the screen there; at the end it shows
 the last screen. `--ui` does that for a single action.
 
-**No `sleep`, anywhere.** Every read waits by itself until the screen has settled:
+**No `sleep`, anywhere.** Every read and every screenshot waits by itself until the screen has settled:
 events quiet, transition over, the new window there and filled, two equal reads. A
 `tap` on a label that is still on its way waits for it, up to 2 s after the last
 action. For anything slower, name it: `=> "Label"` or `adbax wait`. Do not tap or

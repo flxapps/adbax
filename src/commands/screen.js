@@ -81,7 +81,7 @@ export async function screenshot(ctx) {
   const grid = flags.grid ? (flags.grid === true ? Math.round((width || 540) / 6) : +flags.grid) : 0;
   const jpeg = /\.jpe?g$/i.test(dest);
   const webp = /\.webp$/i.test(dest);
-  const shot = await dev.screenshot({ width, grid, full: true, format: jpeg ? 'jpeg' : webp ? 'webp' : 'png',
+  const shot = await dev.screenshot({ now: Boolean(flags.now), width, grid, full: true, format: jpeg ? 'jpeg' : webp ? 'webp' : 'png',
     quality: +(flags.quality || 80) });
   if (webp && !shot.scaled) {
     dest = dest.replace(/webp$/i, 'png');

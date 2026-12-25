@@ -143,7 +143,16 @@ export class Device {
     return text;
   }
 
-  screenshot(opts) { return this.on((b) => b.screenshot(opts)); }
+  /**
+   * Of the settled screen, or a picture right after a tap would catch the way there.
+   * `now` takes it as it is. A surface that draws all the time costs up to a second.
+   */
+  screenshot({ now = false, ...opts } = {}) {
+    return this.on(async (b) => {
+      if (b === this.server && !now) await b.dump({ settle: +(this.settle || 0), timeout: 1000 });
+      return b.screenshot(opts);
+    });
+  }
 
   async keyboardUp() {
     const o = await this.adb.shell('dumpsys input_method | grep -E "mInputShown|mServedView" | head -3', { soft: true });

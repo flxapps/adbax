@@ -63,6 +63,7 @@ Anything that takes a selector accepts:
 | `current` | the focused window and the resumed activity |
 | `screenshot [path]` | writes a PNG (a `.jpg` or `.webp` path writes that) and prints the path. Defaults to `~/.cache/adbax/shot.png` |
 | `screenshot --small` | 540 px wide JPEG, with the full size next to it as `<name>.full.png`. For Claude that is about 690 image tokens, where a full-size 1080x1920 screenshot is about 1,840 |
+| `screenshot --now` | the screen as it is this moment. Without it the picture waits until the screen has settled, a second at most |
 | `screenshot --width N` | any width, scaled on the device |
 | `screenshot --quality N` | JPEG quality, 80 by default |
 | `screenshot --grid [step]` | a labelled coordinate grid over the image, in the image's own pixels (default: a sixth of its width). Needs the server |
