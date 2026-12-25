@@ -29,6 +29,7 @@ export const HELP = `adbax - drive an Android device or emulator by its accessib
             key <back|home|enter|recents|del|...|KEYCODE_*> [--long] | back | home | recents | hide-keyboard
             swipe <up|down|left|right|x1,y1,x2,y2> [--dur ms] [--in <sel>]
             scroll-to <text> [--max 30] [--dir up|down] [--tap]  |  wait <text> [--timeout 15] [--gone]
+            ui, wait and tap take --windows for what lies over the app: an overlay, a system bar, the keyboard
   SEVERAL   batch '<step> [=> <condition>]' ...    one call, stops at the first that fails; a condition is what wait takes
             batch 'tap "Add drink" => Volume' 'type 0.5 --into Volume' 'tap Save => "Drink saved"'
   APPS      apps [filter] [--system] | launch <pkg> | start <pkg/.Act> | stop <pkg> | clear <pkg>
@@ -38,7 +39,7 @@ export const HELP = `adbax - drive an Android device or emulator by its accessib
   SERVER    server [status|start|stop|restart|log] [--idle seconds]
   RAW       shell <cmd> | pull <remote> <local> | push <local> <remote> | version
 
-  Global: -s <serial>, --ui (show the screen after acting), --settle <ms>, --nth N, --first, --re,
+  Global: -s <serial>, --ui (show the screen after acting), --settle <ms>, --nth N (from 0), --first, --re,
           --shot (x,y are pixels of the last screenshot, not of the screen),
           --no-server (plain adb shell and uiautomator, as on devices the server cannot run on)
 

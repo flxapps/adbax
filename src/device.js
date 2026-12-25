@@ -96,9 +96,9 @@ export class Device {
    * the next read, so this ends right after the screen gets there. Without `ms` it
    * waits up to 2 s after the last action, and not at all when there was none.
    */
-  async until(test, ms) {
+  async until(test, ms, opts = {}) {
     const started = Date.now();
-    let d = await this.dump();
+    let d = await this.dump(opts);
     if (ms === undefined) {
       const since = d.head ? d.head.sinceInputMs : -1;
       ms = since < 0 ? 0 : Math.max(0, 2000 - since);
@@ -111,13 +111,13 @@ export class Device {
       if (left <= 0) return null;
       if (!d.head) {
         await delay(Math.min(600, left));
-        d = await this.dump();
+        d = await this.dump(opts);
         continue;
       }
       const seen = d;
-      d = await this.on((b) => (b === this.server ? b.next(seen.head.seq, { wait: Math.min(500, left) }) : b.dump()));
+      d = await this.on((b) => (b === this.server ? b.next(seen.head.seq, { wait: Math.min(500, left), ...opts }) : b.dump()));
       // Seen in passing does not count: it may be on its way in or out.
-      if (d.head && test(parseTree(d.xml))) d = await this.dump();
+      if (d.head && test(parseTree(d.xml))) d = await this.dump(opts);
     }
   }
 
@@ -171,6 +171,20 @@ export class Device {
   async keyboardUp() {
     const o = await this.adb.shell('dumpsys input_method | grep -E "mInputShown|mServedView" | head -3', { soft: true });
     return /mInputShown=true/.test(o);
+  }
+
+  /**
+   * Where the soft keyboard begins, or 0 while none is up. Only a field with the focus brings one, which
+   * the server knows in a few ms; the shell would need a second more a tap, so there it is not asked.
+   */
+  async keyboardTop() {
+    if (!(await this.fast())) return 0;
+    const f = await this.focus();
+    if (!f.focused || !f.editable) return 0;
+    let window = ''; // stands on the root of each window alone
+    const keys = parseTree((await this.dump({ windows: true })).xml)
+      .filter((n) => { window = n.window || window; return window === 'input-method' && n.clickable && n.w > 0 && n.h > 0; });
+    return keys.length > 5 ? Math.min(...keys.map((n) => n.y1)) : 0;
   }
 
   /** Waits for a soft keyboard or an editable field with focus, whichever the device reports. */

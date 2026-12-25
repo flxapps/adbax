@@ -2,9 +2,9 @@
 import { interesting, parseTree, render, renderRow, rowRecord } from '../tree.js';
 
 /** What resolve() needs from a device. */
-export const selectorSource = (dev) => ({
-  nodes: () => dev.tree(),
-  until: (test, ms) => dev.until(test, ms),
+export const selectorSource = (dev, opts) => ({
+  nodes: () => dev.tree(opts),
+  until: (test, ms) => dev.until(test, ms, opts),
   lastRows: () => dev.lastRows(),
   where: () => dev.where(),
 });

@@ -166,5 +166,5 @@ export async function batch(ctx) {
       throw new AdbaxError(`batch stopped at step ${i + 1} of ${steps.length}`, e.code);
     }
   }
-  if (!ctx.flags.quiet) await showUi({ ...ctx, flags: {} }, { afterAction: true });
+  if (!ctx.flags.quiet && steps.at(-1).cmd !== 'ui') await showUi({ ...ctx, flags: {} }, { afterAction: true });
 }
