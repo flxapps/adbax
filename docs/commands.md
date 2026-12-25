@@ -92,7 +92,7 @@ Row kinds: `TAP` clickable, `EDIT` a text field, `CHK[x]`/`CHK[ ]` checkable,
 | `swipe <up\|down\|left\|right>` | a swipe across the screen. "up" is the finger moving up, which scrolls the content down |
 | `swipe <dir> --in <selector>` | the same inside one node, a carousel or a list |
 | `swipe x1,y1,x2,y2 [--dur ms]` | between two points, 300 ms by default |
-| `scroll-to <text> [--max 12] [--dir up\|down] [--tap]` | swipes the largest scroll container until the text shows up, then optionally taps it |
+| `scroll-to <text> [--max 30] [--dir up\|down] [--tap]` | swipes the largest scroll container until the text shows up or the list ends, then optionally taps it |
 | `wait <text> [--timeout 15] [--gone]` | blocks until the text appears (or disappears) on a settled screen |
 
 `type` sends key events where the virtual keyboard map has the characters and

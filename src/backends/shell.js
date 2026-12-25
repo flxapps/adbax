@@ -39,7 +39,9 @@ export class ShellBackend {
     return this.adb.shell(`input tap ${x} ${y}`);
   }
 
-  swipe(x1, y1, x2, y2, ms) {
+  /** `input swipe` cannot stand still at its end, a slower one at least has less speed left. */
+  swipe(x1, y1, x2, y2, ms, hold = 0) {
+    if (hold) ms = Math.max(ms, 900);
     return this.adb.shell(`input swipe ${x1} ${y1} ${x2} ${y2} ${ms}`);
   }
 

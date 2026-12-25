@@ -205,7 +205,7 @@ final class Server {
                     break;
                 case "swipe":
                     Input.swipe(automation.ui, req.getInt("x1"), req.getInt("y1"), req.getInt("x2"),
-                            req.getInt("y2"), req.optLong("ms", 300));
+                            req.getInt("y2"), req.optLong("ms", 300), req.optLong("hold", 0));
                     break;
                 case "key": {
                     // A number, or a name KeyEvent knows ("KEYCODE_ENTER", "ENTER").

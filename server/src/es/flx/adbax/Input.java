@@ -25,7 +25,7 @@ final class Input {
     }
 
     /** A straight drag; with identical endpoints and a long duration it is a long press. */
-    static void swipe(UiAutomation ui, int x1, int y1, int x2, int y2, long durationMs) {
+    static void swipe(UiAutomation ui, int x1, int y1, int x2, int y2, long durationMs, long holdMs) {
         long down = SystemClock.uptimeMillis();
         inject(ui, motion(MotionEvent.ACTION_DOWN, down, down, x1, y1));
         long end = down + Math.max(durationMs, 1);
@@ -35,6 +35,11 @@ final class Input {
             inject(ui, motion(MotionEvent.ACTION_MOVE, down, now, x1 + (x2 - x1) * f, y1 + (y2 - y1) * f));
             SystemClock.sleep(8);
             now = SystemClock.uptimeMillis();
+        }
+        // Standing still before it lifts leaves no speed, so a list stops where the finger does.
+        for (end = now + holdMs; now < end; now = SystemClock.uptimeMillis()) {
+            inject(ui, motion(MotionEvent.ACTION_MOVE, down, now, x2, y2));
+            SystemClock.sleep(8);
         }
         inject(ui, motion(MotionEvent.ACTION_UP, down, now, x2, y2));
     }

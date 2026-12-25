@@ -94,7 +94,7 @@ tapping twice.
 | `dump` | `timeout`, `settle`, `windows`: the settled screen. With `after` (a `seq`) and `wait`: the next change, unsettled |
 | `screenshot` | `width`, `format` (`png`/`jpeg`/`webp`), `quality`, `grid`, `full`: a full-size PNG after the image, which is `bytes` long |
 | `tap` | `x`, `y` |
-| `swipe` | `x1`, `y1`, `x2`, `y2`, `ms` |
+| `swipe` | `x1`, `y1`, `x2`, `y2`, `ms`, `hold`: stands still that long before it lifts, so nothing is flung |
 | `key` | `code` or `name`, `long` |
 | `text` | `text`: key events, or `ACTION_SET_TEXT` for what the key map lacks |
 | `settext` | `text`, `append`: always `ACTION_SET_TEXT` |

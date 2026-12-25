@@ -309,8 +309,8 @@ export class ServerBackend {
     return this.request({ cmd: 'tap', x, y });
   }
 
-  swipe(x1, y1, x2, y2, ms) {
-    return this.request({ cmd: 'swipe', x1, y1, x2, y2, ms }, ms + 10_000);
+  swipe(x1, y1, x2, y2, ms, hold = 0) {
+    return this.request({ cmd: 'swipe', x1, y1, x2, y2, ms, hold }, ms + hold + 10_000);
   }
 
   async key(codes, { long = false } = {}) {

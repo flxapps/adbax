@@ -28,7 +28,7 @@ export const HELP = `adbax - drive an Android device or emulator by its accessib
   TOUCH     tap <text|n|x,y> | longpress <sel> [--dur ms] | type <text> [--into <sel>] [--clear --set --enter]
             key <back|home|enter|recents|del|...|KEYCODE_*> [--long] | back | home | recents | hide-keyboard
             swipe <up|down|left|right|x1,y1,x2,y2> [--dur ms] [--in <sel>]
-            scroll-to <text> [--max 12] [--dir up|down] [--tap]  |  wait <text> [--timeout 15] [--gone]
+            scroll-to <text> [--max 30] [--dir up|down] [--tap]  |  wait <text> [--timeout 15] [--gone]
   SEVERAL   batch '<step> [=> <condition>]' ...    one call, stops at the first that fails; a condition is what wait takes
             batch 'tap "Add drink" => Volume' 'type 0.5 --into Volume' 'tap Save => Saving --gone'
   APPS      apps [filter] [--system] | launch <pkg> | start <pkg/.Act> | stop <pkg> | clear <pkg>

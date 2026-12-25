@@ -195,11 +195,14 @@ export async function swipe(ctx) {
 
 export async function scrollTo(ctx) {
   const { flags } = ctx;
-  const q = ctx.pos.join(' ') || fail('usage: adbax scroll-to <text> [--max 12] [--dir up|down] [--tap]');
-  const max = +(flags.max || 12);
+  const q = ctx.pos.join(' ') || fail('usage: adbax scroll-to <text> [--max 30] [--dir up|down] [--tap]');
+  const max = +(flags.max || 30);
   const contentUp = flags.dir === 'up';
   const dev = await ctx.device();
-  for (let i = 0; i <= max; i++) {
+  const seen = (nodes) => nodes.map((n) => `${n.text}|${n.desc}|${n.x1},${n.y1}`).join('\n');
+  let last = '';
+  let i = 0;
+  for (; i <= max; i++) {
     const nodes = await dev.tree({ afterAction: i > 0 });
     const hits = match(nodes, q, { regex: !!flags.re });
     if (hits.length) {
@@ -213,7 +216,9 @@ export async function scrollTo(ctx) {
       }
       return maybeUi(ctx);
     }
-    if (i === max) break;
+    const now = seen(nodes);
+    if (i === max || now === last) break; // the same again: the list ends here
+    last = now;
     const sc = nodes.filter((n) => n.scrollable && n.h > 200).sort((a, b) => b.h * b.w - a.h * a.w)[0];
     let x, top, bottom;
     if (sc) {
@@ -223,10 +228,11 @@ export async function scrollTo(ctx) {
       const { width: W, height: H } = await dev.screenSize();
       [x, top, bottom] = [Math.round(W / 2), Math.round(H * 0.28), Math.round(H * 0.75)];
     }
-    if (contentUp) await dev.swipe(x, top, x, bottom, 250);
-    else await dev.swipe(x, bottom, x, top, 250);
+    // Dragged, not flung: a list that rolls on stops somewhere else each time.
+    if (contentUp) await dev.swipe(x, top, x, bottom, 300, 150);
+    else await dev.swipe(x, bottom, x, top, 300, 150);
   }
-  fail(`${JSON.stringify(q)} not found after ${max} swipes on ${await dev.where()}`, 2);
+  fail(`${JSON.stringify(q)} not found after ${i} swipes${i < max ? ', the list ends there,' : ''} on ${await dev.where()}`, 2);
 }
 
 export async function wait(ctx) {

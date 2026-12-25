@@ -113,7 +113,7 @@ export class Device {
   }
 
   tap(x, y) { return this.on((b) => b.tap(x, y)); }
-  swipe(x1, y1, x2, y2, ms) { return this.on((b) => b.swipe(x1, y1, x2, y2, ms)); }
+  swipe(x1, y1, x2, y2, ms, hold) { return this.on((b) => b.swipe(x1, y1, x2, y2, ms, hold)); }
   key(codes, opts) { return this.on((b) => b.key(codes, opts)); }
   type(text) { return this.on((b) => b.type(text)); }
 
