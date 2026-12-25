@@ -41,6 +41,8 @@ final class Screen {
         int[] display;
         boolean busy;
         String why;
+        /** The same as right before the last action, so there is no reaction to it yet. */
+        boolean unchanged;
         long seq;
     }
 
@@ -52,6 +54,11 @@ final class Screen {
     private long lastEvent;
     private long inputStart;
     private long inputEnd;
+
+    /** The screen as the last action found it, and the last settled one; for `unchanged`. */
+    private String before;
+    private String settled;
+    private long settledSeq = -1;
 
     private String seenActivity;
     private int seenWindow = -1;
@@ -92,7 +99,25 @@ final class Screen {
     }
 
     void inputStarts() {
-        synchronized (lock) { inputStart = SystemClock.uptimeMillis(); }
+        String found = null;
+        synchronized (lock) {
+            if (settledSeq == seq) found = settled;
+        }
+        if (found == null) found = glance();
+        synchronized (lock) {
+            before = found;
+            inputStart = SystemClock.uptimeMillis();
+        }
+    }
+
+    /** The screen as it is this moment, or null where no window answers. */
+    private String glance() {
+        String activity = Automation.topActivity();
+        int[] display = Automation.display();
+        automation.clearCache();
+        AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+        String xml = root == null ? null : Hierarchy.dump(root, display);
+        return xml == null ? null : activity + "\n" + xml;
     }
 
     void inputEnds() {
@@ -127,6 +152,15 @@ final class Screen {
         long start = SystemClock.uptimeMillis();
         quietMs = transitionMs = treeMs = 0;
         Shot shot = settle(settle, timeout, windows);
+        // The status bar and the keyboard move by themselves, so they are left out of it.
+        String now = windows ? glance() : shot.activity + "\n" + shot.xml;
+        if (now != null) {
+            synchronized (lock) {
+                shot.unchanged = now.equals(before);
+                settled = now;
+                settledSeq = shot.seq;
+            }
+        }
         long took = SystemClock.uptimeMillis() - start;
         if (took > 800) {
             System.err.println("adbax-server: read took " + took + " ms: events " + quietMs + ", transitions "

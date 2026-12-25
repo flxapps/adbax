@@ -77,6 +77,20 @@ export class Device {
   }
 
   /**
+   * The settled screen after an action, which gets `ms` to become another one than the
+   * action found. Where it did not, `head.unchanged` says so.
+   */
+  async answer(ms = 2000, opts = {}) {
+    const deadline = Date.now() + ms;
+    for (;;) {
+      const d = await this.dump({ afterAction: true, ...opts });
+      const left = deadline - Date.now();
+      if (!d.head || !d.head.unchanged || left <= 0) return d;
+      await this.on((b) => (b === this.server ? b.next(d.head.seq, { wait: Math.min(500, left) }) : null));
+    }
+  }
+
+  /**
    * Reads until `test(nodes)` holds on a settled screen or the time is up.
    * Resolves the nodes, or null. On the server every accessibility event brings
    * the next read, so this ends right after the screen gets there. Without `ms` it
@@ -149,8 +163,8 @@ export class Device {
    */
   screenshot({ now = false, ...opts } = {}) {
     return this.on(async (b) => {
-      if (b === this.server && !now) await b.dump({ settle: +(this.settle || 0), timeout: 1000 });
-      return b.screenshot(opts);
+      const d = b === this.server && !now ? await b.dump({ settle: +(this.settle || 0), timeout: 1000 }) : null;
+      return { ...await b.screenshot(opts), unchanged: !!d && !!d.head.unchanged };
     });
   }
 

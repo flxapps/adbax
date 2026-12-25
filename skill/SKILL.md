@@ -41,19 +41,26 @@ Put every step you already know into **one** call. A turn of yours costs 5 to
 adbax launch com.example.app && adbax batch <<'E'
 tap "Add drink" => "Create from scratch"
 type Porter --into Name
-tap Save => Saving --gone => Porter
+tap Save => "Drink saved"
 E
 ```
 
 After `=>` stands what has to be true before the next step: a label, or one with
-`--gone`, `--re`, `--timeout 20`, or `--changed` alone. The batch stops at the
+`--gone`, `--re`, `--timeout 20`, or `--changed` alone. **Name what only the next
+screen shows.** `=> Saving --gone` is true before "Saving" has come, and `=> Porter`
+finds the field you have just typed into: neither says that anything was saved. The
+batch says so where it notices. The batch stops at the
 first step that fails, says which, and shows the screen there; at the end it shows
-the last screen. `--ui` does that for a single action.
+the last screen. `--ui` does that for a single action. A tap or `back` without a condition has
+2 s to change the screen, else the batch stops; `=> --same` where nothing has to change.
 
 **No `sleep`, anywhere.** Every read and every screenshot waits by itself until the screen has settled:
 events quiet, transition over, the new window there and filled, two equal reads. A
 `tap` on a label that is still on its way waits for it, up to 2 s after the last
-action. For anything slower, name it: `=> "Label"` or `adbax wait`. Do not tap or
+action. What no read can know is that an app is still working on it: a tap that waits
+for a database or the network leaves the old screen standing, settled. `ui` then says
+"the same as before the last action" in its first line. Take that as "not there yet",
+and name what has to come: `=> "Label"` or `adbax wait`. Do not tap or
 swipe with `adb shell input`: adbax does not know about those, so the read after
 one may come too early.
 

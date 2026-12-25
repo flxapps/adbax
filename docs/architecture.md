@@ -131,6 +131,12 @@ another app's overlay, is waited for once and then remembered for that window.
 At the timeout (2 s, 3 s after `--ui`) the screen is reported as it is, with
 `busy` and the reason in `why`.
 
+None of this can tell that an app is still working on an answer. A tap that waits
+for a database leaves the old screen standing, and that is settled. So the server
+keeps the tree each action found, and a read that shows the same one again has
+`unchanged` in its head. `ui` prints that, `--ui` waits up to 2 s for another
+screen first, and `batch` stops there.
+
 `wait` and a tap on a label that is not there yet do not poll. They ask for the
 next change after the last read's `seq`, which the server answers at the next
 event, or after half a second for changes without one. The host does the

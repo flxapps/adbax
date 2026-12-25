@@ -105,7 +105,7 @@ autocorrected it or that characters went missing.
 ## Several steps in one call
 
 ```sh
-adbax batch 'tap "Add drink" => "Create from scratch"' 'type Porter --into Name' 'tap Save => Saving --gone => Porter'
+adbax batch 'tap "Add drink" => "Create from scratch"' 'type Porter --into Name' 'tap Save => "Drink saved"'
 ```
 
 Each argument is one step, or each line on stdin: any adbax command, then
@@ -114,10 +114,21 @@ optionally `=>` and a condition, several if need be. A condition takes what
 `--changed`: the screen shows something else than before the step. `pause <ms>`
 is a step of its own, for things that take their time on purpose.
 
+Name what only the next screen shows. A condition that was met before the step
+already (a label that is always there, or `--gone` for something that has yet to
+come) counts once the screen has changed, and the batch says that it proves
+little. A text that already stood in a field before the step never counts: after
+`type Porter`, `tap Save => Porter` fails unless Porter stands somewhere else too.
+
+A `tap`, `longpress`, `back` or `deeplink` without a condition gets 2 s to change
+the screen. If nothing has changed the batch stops, because the next step would
+act on the wrong screen. `=> --same` lets it go on, for a tap on what is chosen
+already.
+
 It stops at the first step or condition that fails, says which one, prints the
 screen there and exits with that step's status. A batch that went through prints
-the last screen, unless `--quiet`. An action without a condition that left the
-screen as it was says so. All steps are parsed before the first one runs.
+the last screen, unless `--quiet`. Any other action that left the screen as it
+was says so. All steps are parsed before the first one runs.
 
 ## Apps
 

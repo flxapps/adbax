@@ -235,12 +235,16 @@ export async function scrollTo(ctx) {
   fail(`${JSON.stringify(q)} not found after ${i} swipes${i < max ? ', the list ends there,' : ''} on ${await dev.where()}`, 2);
 }
 
-export async function wait(ctx) {
+/** `accept(nodes, hits)` can ask for more than the label: `batch` does, where it was there all along. */
+export async function wait(ctx, accept = () => true) {
   const { flags } = ctx;
   const q = ctx.pos.join(' ') || fail('usage: adbax wait <text> [--timeout 15] [--gone]');
   const dev = await ctx.device();
   const hits = (nodes) => match(nodes, q, { regex: !!flags.re });
-  const nodes = await dev.until((n) => !!flags.gone === !hits(n).length, +(flags.timeout || 15) * 1000);
+  const nodes = await dev.until((n) => {
+    const found = hits(n);
+    return !!flags.gone === !found.length && accept(n, found);
+  }, +(flags.timeout || 15) * 1000);
   if (nodes) {
     dev.saveRows(nodes);
     const hit = hits(nodes)[0];

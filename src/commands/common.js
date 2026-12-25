@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { parseTree, render, rowRecord } from '../tree.js';
+import { interesting, parseTree, render, renderRow, rowRecord } from '../tree.js';
 
 /** What resolve() needs from a device. */
 export const selectorSource = (dev) => ({
@@ -11,18 +11,25 @@ export const selectorSource = (dev) => ({
 
 export const selectorOptions = (flags) => ({ nth: flags.nth, first: !!flags.first, regex: !!flags.re, waitMs: flags.timeout ? +flags.timeout * 1000 : undefined });
 
+/** The screen as `ui` prints it, to tell whether it is another one. */
+export const rowsOf = (nodes) => interesting(nodes).map((n) => renderRow(n, 0)).join('\n');
+
+export const UNCHANGED = 'the same as before the last action: it did nothing, or the app has not answered yet';
+
 /** Prints the screen. The server names the top activity with the dump; the shell asks dumpsys. */
 export async function showUi(ctx, { afterAction = false } = {}) {
   const { flags } = ctx;
   const dev = await ctx.device();
-  const dump = await dev.dump({ afterAction, windows: !!flags.windows });
+  const opts = { windows: !!flags.windows };
+  const dump = afterAction ? await dev.answer(2000, opts) : await dev.dump(opts);
   if (flags.raw) return ctx.out(dump.xml);
   const nodes = parseTree(dump.xml);
   const rows = dev.saveRows(nodes, !!flags.all);
   if (flags.json) return ctx.out(JSON.stringify(rows.map(rowRecord), null, 2));
   const [where, size] = await Promise.all([(dump.head && dump.head.activity) || dev.where(), dev.screenSize(dump.xml)]);
   ctx.out(`# ${where}   ${size.width}x${size.height}   ${rows.length} nodes` +
-    (flags.all ? ' (--all)' : '') + (dump.busy ? '   (still changing: read before it went quiet)' : ''));
+    (flags.all ? ' (--all)' : '') + (dump.busy ? '   (still changing: read before it went quiet)' : '') +
+    (dump.head && dump.head.unchanged ? `   (${UNCHANGED})` : ''));
   ctx.out(render(rows, { full: !!flags.full }));
   if (!flags.all) ctx.out('# tap by text: adbax tap "Label"   or by index: adbax tap 3   (--all shows every node)');
 }

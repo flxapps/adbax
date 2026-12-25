@@ -276,6 +276,7 @@ final class Server {
                 : screen.settled(req.optLong("settle", 0), req.optLong("timeout", 3000), windows);
         head.put("busy", shot.busy);
         if (shot.busy && shot.why != null) head.put("why", shot.why);
+        if (shot.unchanged) head.put("unchanged", true);
         head.put("activity", shot.activity);
         head.put("seq", shot.seq);
         head.put("tookMs", SystemClock.uptimeMillis() - t0);

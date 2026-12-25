@@ -5,7 +5,7 @@ import path from 'node:path';
 import { match } from '../select.js';
 import { kind, label, shortId } from '../tree.js';
 import { cachePath, fail } from '../util.js';
-import { selectorOptions, showUi } from './common.js';
+import { selectorOptions, showUi, UNCHANGED } from './common.js';
 
 export async function ui(ctx) {
   await showUi(ctx);
@@ -87,6 +87,7 @@ export async function screenshot(ctx) {
     dest = dest.replace(/webp$/i, 'png');
     process.stderr.write('adbax: WebP needs the on-device server; saved as PNG\n');
   }
+  if (shot.unchanged) process.stderr.write(`adbax: the screen is ${UNCHANGED}\n`);
   fs.writeFileSync(dest, shot.data);
   // The small one is for reading, this one for the record and for a closer look.
   const fullDest = dest.replace(/\.\w+$/, '') + '.full.png';

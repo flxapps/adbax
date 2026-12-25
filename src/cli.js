@@ -30,7 +30,7 @@ export const HELP = `adbax - drive an Android device or emulator by its accessib
             swipe <up|down|left|right|x1,y1,x2,y2> [--dur ms] [--in <sel>]
             scroll-to <text> [--max 30] [--dir up|down] [--tap]  |  wait <text> [--timeout 15] [--gone]
   SEVERAL   batch '<step> [=> <condition>]' ...    one call, stops at the first that fails; a condition is what wait takes
-            batch 'tap "Add drink" => Volume' 'type 0.5 --into Volume' 'tap Save => Saving --gone'
+            batch 'tap "Add drink" => Volume' 'type 0.5 --into Volume' 'tap Save => "Drink saved"'
   APPS      apps [filter] [--system] | launch <pkg> | start <pkg/.Act> | stop <pkg> | clear <pkg>
             install <apk> [splits...] | uninstall <pkg> | deeplink <url> [pkg] | perm <grant|revoke> <pkg> <PERM> | perms <pkg>
   DEBUG     log [pkg] [--lines N --grep re --level E] | crash | clearlog | record [secs] [path]
