@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, match, resolve, tappableAncestor } from '../select.js';
-import { tappable } from '../tree.js';
+import { label, parseTree, tappable } from '../tree.js';
 import { delay, fail } from '../util.js';
 import { KEYS, maybeUi, selectorOptions, selectorSource } from './common.js';
 
@@ -35,6 +35,29 @@ export async function longpress(ctx) {
   await maybeUi(ctx);
 }
 
+/**
+ * Waits until the field that was tapped has the focus. Until then the one before it still has it,
+ * and would get the text. The keyboard may have moved the field, or its label may have gone
+ * elsewhere, so it is also known by its place among the fields.
+ */
+async function untilFocused(dev, node, where) {
+  const fieldsOf = (n) => { while (n.parent) n = n.parent; const out = []; const walk = (k) => { if (k.editable) out.push(k); k.kids.forEach(walk); }; walk(n); return out; };
+  const before = fieldsOf(node);
+  const deadline = Date.now() + 3000;
+  let has;
+  do {
+    const d = await dev.dump({ afterAction: true });
+    const now = parseTree(d.xml).filter((n) => n.editable);
+    has = now.find((n) => n.focused);
+    if (has && ((has.x1 <= node.cx && node.cx <= has.x2 && has.y1 <= node.cy && node.cy <= has.y2) ||
+      (now.length === before.length && now.indexOf(has) === before.indexOf(node)) ||
+      (label(node) && label(has) === label(node)) ||
+      (d.head && where && d.head.activity !== where))) return;
+    await delay(80);
+  } while (Date.now() < deadline);
+  if (has) fail(`${JSON.stringify(label(has))} still has the focus, so nothing was typed. Tap the field and type without --into`);
+}
+
 export async function type(ctx) {
   const { flags } = ctx;
   const text = ctx.pos.join(' ');
@@ -44,10 +67,13 @@ export async function type(ctx) {
   if (flags.into) {
     const r = await resolve(String(flags.into), selectorSource(dev), { forTap: true, ...selectorOptions(flags) });
     existing = ((r.node && r.node.text) || '').length;
+    const careful = r.node && r.node.editable && await dev.fast();
+    const where = careful && await dev.where();
     await dev.tap(r.x, r.y);
     // Tapping a field often starts a new activity; typing before the field
     // has focus loses the first characters into the outgoing window.
     if (!(await dev.waitForInput(3000))) await delay(600);
+    if (careful) await untilFocused(dev, r.node, where);
     ctx.out(`focused ${r.how}`);
   }
   if (flags.set) {
@@ -61,6 +87,7 @@ export async function type(ctx) {
   }
   if (flags.clear) await dev.clear(existing);
   let via = '';
+  const was = text && !flags.enter && !flags['no-verify'] && await dev.fast() ? (await dev.focus()).text : undefined;
   if (text) {
     if (!(await dev.fast()) && /[^\x00-\x7F]/.test(text)) {
       process.stderr.write('adbax: `input text` drops non-ASCII on most builds; check the field.\n');
@@ -71,8 +98,21 @@ export async function type(ctx) {
   ctx.out(`typed ${JSON.stringify(text)}` + (via === 'settext' ? ' (set as field text, not keystrokes)' : '') +
     (flags.enter ? ' + enter' : ''));
   if (text && !flags.enter && !flags['no-verify']) {
-    await delay((await dev.fast()) ? 100 : 400);
-    const f = await dev.focus();
+    let f;
+    if (await dev.fast()) {
+      // The field tells what it holds a moment after it has it.
+      for (let i = 0; i < 10; i++) {
+        await delay(100);
+        f = await dev.focus();
+        if (!f.focused || f.password || (f.text || '').includes(text)) break;
+      }
+      if (f.focused && !f.password && f.text !== undefined && f.text === was && !f.text.includes(text)) {
+        fail(`the field holds the same as before (${JSON.stringify(f.text)}), the text did not arrive`);
+      }
+    } else {
+      await delay(400);
+      f = await dev.focus();
+    }
     if (f && f.focused && f.text && f.text !== text && !f.password) {
       ctx.out(`  field now reads ${JSON.stringify(f.text)}` + (f.text.length < text.length ? '  <- short, retry with --clear' : ''));
     }
