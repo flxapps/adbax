@@ -2,6 +2,7 @@
 import { AdbaxError, delay, fail } from '../util.js';
 import { parseArgs } from '../args.js';
 import { match } from '../select.js';
+import { label } from '../tree.js';
 import { rowsOf, showUi } from './common.js';
 import { wait } from './touch.js';
 
@@ -80,6 +81,7 @@ async function readStdin() {
 /**
  * What a condition has to show beyond its label when it was met before the step already:
  * another screen, and not only the text that stood in a field then. Undefined when it was not.
+ * `weak` on it says whether what met it is the very thing that was there before.
  */
 function sameAsBefore(c, earlier, before) {
   const q = c.pos.join(' ');
@@ -88,8 +90,14 @@ function sameAsBefore(c, earlier, before) {
   // "Saving", then "Saving --gone": it was there in between.
   if (c.flags.gone && earlier.some((e) => !e.flags.gone && e.pos.join(' ') === q)) return undefined;
   const rows = rowsOf(before);
+  const kindOf = (n) => `${n.cls} ${label(n)}`;
+  const were = new Set(hits(before).map(kindOf));
   const fields = new Set(before.filter((n) => n.editable && n.text).map((n) => n.text));
-  return (nodes, found) => rowsOf(nodes) !== rows && (!!c.flags.gone || found.some((n) => !(n.editable && fields.has(n.text))));
+  const accept = (nodes, found) => {
+    accept.weak = !!c.flags.gone || !found.some((n) => !were.has(kindOf(n)));
+    return rowsOf(nodes) !== rows && (!!c.flags.gone || found.some((n) => !(n.editable && fields.has(n.text))));
+  };
+  return accept;
 }
 
 export async function batch(ctx) {
@@ -132,7 +140,7 @@ export async function batch(ctx) {
           if (accept && typeof e.code === 'number') e.message += '. It was so before the step already, so name what only the next screen shows';
           throw e;
         }
-        if (accept) ctx.out('  (that was so before the step already: the screen has changed, but this does not show that the step worked)');
+        if (accept && accept.weak) ctx.out('  (that was so before the step already: the screen has changed, but this does not show that the step worked)');
       }
       const leads = LEADS.has(s.cmd);
       if (acts && !s.conditions.length && !(leads ? await dev.until(other, 2000) : other(await dev.tree({ afterAction: true })))) {
