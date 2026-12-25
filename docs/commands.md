@@ -122,8 +122,8 @@ little. A text that already stood in a field before the step never counts: after
 
 A `tap`, `longpress`, `back` or `deeplink` without a condition gets 2 s to change
 the screen. If nothing has changed the batch stops, because the next step would
-act on the wrong screen. `=> --same` lets it go on, for a tap on what is chosen
-already.
+act on the wrong screen. A tap on a choice that is ticked or selected already goes on
+by itself, `=> --same` lets any other one.
 
 It stops at the first step or condition that fails, says which one, prints the
 screen there and exits with that step's status. A batch that went through prints

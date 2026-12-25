@@ -100,6 +100,15 @@ function sameAsBefore(c, earlier, before) {
   return accept;
 }
 
+/** A tap on the choice that is made already changes nothing, and rightly so. */
+function chosen(s, before) {
+  if (s.cmd !== 'tap') return false;
+  for (let n = match(before, s.pos.join(' '), { regex: !!s.flags.re, preferTappable: true })[0]; n; n = n.parent) {
+    if (n.checkable || n.selected) return !!(n.checked || n.selected);
+  }
+  return false;
+}
+
 export async function batch(ctx) {
   const lines = (ctx.pos.length ? ctx.pos : (await readStdin()).split('\n'))
     .map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
@@ -144,7 +153,7 @@ export async function batch(ctx) {
       }
       const leads = LEADS.has(s.cmd);
       if (acts && !s.conditions.length && !(leads ? await dev.until(other, 2000) : other(await dev.tree({ afterAction: true })))) {
-        if (leads && i + 1 < steps.length) {
+        if (leads && i + 1 < steps.length && !chosen(s, before)) {
           fail('nothing on the screen has changed for 2 s. If the app is slow, name what comes: => "Label". If nothing has to change: => --same');
         }
         ctx.out('  (the screen shows the same as before)');
