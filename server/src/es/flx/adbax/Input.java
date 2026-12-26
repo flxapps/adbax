@@ -118,9 +118,18 @@ final class Input {
     }
 
     private static MotionEvent motion(int action, long downTime, long eventTime, float x, float y) {
-        MotionEvent e = MotionEvent.obtain(downTime, eventTime, action, x, y,
-                action == MotionEvent.ACTION_UP ? 0f : 1f, 1f, 0, 1f, 1f, 0, 0);
-        e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        // A finger: lists that tell touch from mouse, like Android's file picker, ignore an unknown tool.
+        MotionEvent.PointerProperties finger = new MotionEvent.PointerProperties();
+        finger.id = 0;
+        finger.toolType = MotionEvent.TOOL_TYPE_FINGER;
+        MotionEvent.PointerCoords at = new MotionEvent.PointerCoords();
+        at.x = x;
+        at.y = y;
+        at.pressure = action == MotionEvent.ACTION_UP ? 0f : 1f;
+        at.size = 1f;
+        MotionEvent e = MotionEvent.obtain(downTime, eventTime, action, 1,
+                new MotionEvent.PointerProperties[] {finger}, new MotionEvent.PointerCoords[] {at},
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
         return e;
     }
 
