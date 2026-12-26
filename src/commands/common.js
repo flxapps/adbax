@@ -17,11 +17,11 @@ export const rowsOf = (nodes) => interesting(nodes).map((n) => renderRow(n, 0)).
 export const UNCHANGED = 'the same as before the last action: it did nothing, or the app has not answered yet';
 
 /** Prints the screen. The server names the top activity with the dump; the shell asks dumpsys. */
-export async function showUi(ctx, { afterAction = false } = {}) {
+export async function showUi(ctx, { afterAction = false, changeWithin = 2000 } = {}) {
   const { flags } = ctx;
   const dev = await ctx.device();
   const opts = { windows: !!flags.windows };
-  const dump = afterAction ? await dev.answer(2000, opts) : await dev.dump(opts);
+  const dump = afterAction ? await dev.answer(changeWithin, opts) : await dev.dump(opts);
   if (flags.raw) return ctx.out(dump.xml);
   const nodes = parseTree(dump.xml);
   const rows = dev.saveRows(nodes, !!flags.all);
@@ -35,8 +35,8 @@ export async function showUi(ctx, { afterAction = false } = {}) {
 }
 
 /** `--ui` on an action: show the screen it led to. */
-export async function maybeUi(ctx) {
-  if (ctx.flags.ui) await showUi(ctx, { afterAction: true });
+export async function maybeUi(ctx, opts = {}) {
+  if (ctx.flags.ui) await showUi(ctx, { afterAction: true, ...opts });
 }
 
 export const KEYS = {

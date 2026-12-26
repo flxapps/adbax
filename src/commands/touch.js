@@ -245,7 +245,8 @@ export async function swipe(ctx) {
   }
   await dev.swipe(...pts, dur);
   ctx.out(`swipe ${pts.join(' ')} ${dur}`);
-  await maybeUi(ctx);
+  // What follows a finger moves while the finger does, so a swipe that moved nothing is known soon.
+  await maybeUi(ctx, { changeWithin: 800 });
 }
 
 export async function scrollTo(ctx) {
