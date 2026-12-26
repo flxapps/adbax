@@ -66,6 +66,24 @@ async function untilFocused(dev, node, where) {
   if (has) fail(`${JSON.stringify(label(has))} still has the focus, so nothing was typed. Tap the field and type without --into`);
 }
 
+/** More keystrokes than that take longer than one request may. A person pastes such a text as well. */
+const PASTED = 200;
+const quoted = (text) => (text.length > PASTED ? `${JSON.stringify(text.slice(0, 60))}... (${text.length} characters)` : JSON.stringify(text));
+
+/** All of a long text, or an error that says how much. */
+async function arrived(dev, text, now) {
+  for (let i = 0; i < 20 && !now.includes(text) && await dev.fast(); i++) {
+    await delay(100);
+    const f = await dev.focus();
+    if (f.password) return;
+    now = f.text ?? now;
+  }
+  if (now.includes(text)) return;
+  let n = 0;
+  while (n < text.length && now.includes(text.slice(0, n + 1))) n++;
+  fail(`only ${n} of ${text.length} characters are in the field, which holds ${now.length} now: that is its limit, or the app cuts it off`);
+}
+
 export async function type(ctx) {
   const { flags } = ctx;
   const text = ctx.pos.join(' ');
@@ -90,7 +108,8 @@ export async function type(ctx) {
     // races the field's own state.
     const now = await dev.setText(text);
     if (now === null) fail('adbax: no editable field has focus; tap it first or use --into');
-    ctx.out(`set ${JSON.stringify(text)}` + (now !== text ? `  field reads ${JSON.stringify(now)}` : ''));
+    if (text.length > PASTED) await arrived(dev, text, now);
+    ctx.out(`set ${quoted(text)}` + (now !== text ? `  field reads ${quoted(now)}` : ''));
     return;
   }
   if (flags.clear) {
@@ -103,6 +122,14 @@ export async function type(ctx) {
       if (i) fail(`the field still holds ${JSON.stringify(f.text)} and could not be emptied, so nothing was typed`);
       await dev.shell.clear(f.text.length);
     }
+  }
+  if (text.length > PASTED && await dev.fast()) {
+    const now = await dev.setText(text, { append: true });
+    if (now === null) fail('no editable field has focus; tap it first or use --into');
+    if (!flags['no-verify']) await arrived(dev, text, now);
+    if (flags.enter) await dev.key([66]);
+    ctx.out(`typed ${quoted(text)} (in one piece, not keystrokes)${flags.enter ? ' + enter' : ''}`);
+    return maybeUi(ctx);
   }
   let via = '';
   const was = text && !flags.enter && !flags['no-verify'] && await dev.fast() ? (await dev.focus()).text : undefined;

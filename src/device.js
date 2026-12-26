@@ -146,13 +146,13 @@ export class Device {
     await this.shell.clear(existingLength);
   }
 
-  /** Replaces the focused field's text. The field's text afterwards, or null without one. */
-  async setText(text) {
+  /** Replaces the focused field's text, or adds to it. The field's text afterwards, or null without one. */
+  async setText(text, { append = false } = {}) {
     const b = await this.backend();
     if (b === this.server) {
-      try { return (await b.request({ cmd: 'settext', text })).head.text ?? text; } catch (e) { if (process.env.ADBAX_DEBUG) console.error(e); return null; }
+      try { return (await b.request({ cmd: 'settext', text, append })).head.text ?? text; } catch (e) { if (process.env.ADBAX_DEBUG) console.error(e); return null; }
     }
-    await this.shell.clear(4096);
+    if (!append) await this.shell.clear(4096);
     await this.shell.type(text);
     return text;
   }
